@@ -13,7 +13,9 @@
     "bin",
     "src",
     "compare",
-    "README.md"
+    "README.md",
+    "README.en.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -34,5 +36,6 @@
     "playwright": {
       "optional": true
     }
-  }
+  },
+  "license": "MIT"
 }

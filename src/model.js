@@ -19,23 +19,72 @@ export function weldKeys(positions) {
   return keys;
 }
 
-// VRM 1.0 と 0.x の両方から、指の骨の node と、ゆれものの骨の node を集める。VRM でなければ空。
+// VRM 1.0 と 0.x の両方から、指の骨の node、ゆれものの骨の node、大きく曲がる骨（指と目と腰のほかの人型の骨）の node を集める。
+// VRM でなければ、どれも空。
+const NOT_LIMB_BONE = /eye|jaw|hips/i;
 export function vrmNodes(json) {
-  const fingers = new Set(), springs = new Set(), extensions = json.extensions ?? {};
-  const children = index => json.nodes[index].children ?? [];
-  const addTree = (set, index) => { if (set.has(index)) return; set.add(index); children(index).forEach(child => addTree(set, child)); };
-  const bones = extensions.VRMC_vrm?.humanoid?.humanBones;
-  if (bones) for (const [name, bone] of Object.entries(bones)) if (FINGER_BONE.test(name)) fingers.add(bone.node);
-  for (const bone of extensions.VRM?.humanoid?.humanBones ?? []) if (FINGER_BONE.test(bone.bone)) fingers.add(bone.node);
-  for (const spring of extensions.VRMC_springBone?.springs ?? []) for (const joint of spring.joints ?? []) springs.add(joint.node);
+  const fingers = new Set(), springs = new Set(), limbs = new Set(), extensions = json.extensions ?? {}, nodes = json.nodes ?? [];
+  const valid = index => Number.isInteger(index) && index >= 0 && index < nodes.length;
+  const addTree = (set, root) => {
+    const stack = [root];
+    while (stack.length) {
+      const index = stack.pop();
+      if (!valid(index) || set.has(index)) continue;
+      set.add(index);
+      stack.push(...nodes[index].children ?? []);
+    }
+  };
+  const human = [...Object.entries(extensions.VRMC_vrm?.humanoid?.humanBones ?? {}).map(([name, bone]) => [name, bone?.node]), ...(extensions.VRM?.humanoid?.humanBones ?? []).map(bone => [bone.bone, bone.node])];
+  for (const [name, node] of human) {
+    if (!valid(node)) continue;
+    if (FINGER_BONE.test(name)) fingers.add(node); else if (!NOT_LIMB_BONE.test(name)) limbs.add(node);
+  }
+  for (const spring of extensions.VRMC_springBone?.springs ?? []) for (const joint of spring.joints ?? []) if (valid(joint.node)) springs.add(joint.node);
   for (const group of extensions.VRM?.secondaryAnimation?.boneGroups ?? []) for (const root of group.bones ?? []) addTree(springs, root);
-  return { fingers, springs };
+  return { fingers, springs, limbs };
 }
 
+// メッシュに付くスキン。同じメッシュを、ちがうスキンの node で使っているファイルは、骨を曲げた姿勢が 1 つに決まらないので扱わない。
 function skinOfMesh(json, meshIndex) {
-  const node = json.nodes?.find(candidate => candidate.mesh === meshIndex && candidate.skin !== undefined);
-  return node ? json.skins[node.skin] : null;
+  const skins = new Set((json.nodes ?? []).filter(node => node?.mesh === meshIndex && node.skin !== undefined).map(node => node.skin));
+  if (skins.size > 1) throw new Error(`mesh ${meshIndex} を、ちがうスキンの node が使っています。このファイルは扱えません`);
+  if (!skins.size) return null;
+  const skin = json.skins?.[[...skins][0]];
+  if (!skin || !Array.isArray(skin.joints)) throw new Error(`mesh ${meshIndex} のスキンがありません`);
+  return skin;
 }
+
+// 同じ accessor を、別の点の並びを持つ primitive が使っていたら、accessor を写して付けかえる（中身は同じデータを指したまま）。
+// Blender の書き出しは、中身が同じ accessor を 1 つにまとめるので、形が同じ部品（左右の対、複製）でこうなる。
+// 分けておかないと、片方の点を減らしたときに、もう片方のデータまで変わってしまう。
+// index は、primitive ごとに別の accessor にする。json はこの場で書きかわる（何度呼んでも同じ結果）。
+export function separateSharedAccessors(json) {
+  const owners = new Map(), copies = new Map();
+  const claim = (holder, key, owner) => {
+    const index = holder[key], first = owners.get(index);
+    if (first === undefined) { owners.set(index, owner); return; }
+    if (first === owner) return;
+    let copy = copies.get(index + "|" + owner);
+    if (copy === undefined) {
+      json.accessors.push(structuredClone(json.accessors[index]));
+      copies.set(index + "|" + owner, copy = json.accessors.length - 1);
+      owners.set(copy, owner);
+    }
+    holder[key] = copy;
+  };
+  (json.meshes ?? []).forEach((mesh, meshIndex) => mesh.primitives.forEach((primitive, primitiveIndex) => {
+    const position = primitive.attributes?.POSITION;
+    if (position === undefined) return;
+    const vertices = "points:" + position;
+    owners.set(position, vertices);
+    for (const name of Object.keys(primitive.attributes)) if (name !== "POSITION") claim(primitive.attributes, name, vertices);
+    for (const target of primitive.targets ?? []) for (const name of Object.keys(target)) claim(target, name, vertices);
+    if (primitive.indices !== undefined) claim(primitive, "indices", `triangles:${meshIndex}/${primitiveIndex}`);
+  }));
+}
+
+const sortedEntries = object => Object.entries(object).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+const accessorsOf = primitive => [...Object.values(primitive.attributes ?? {}), ...(primitive.targets ?? []).flatMap(target => Object.values(target))];
 
 // 点ごとの骨と重み（JOINTS_n / WEIGHTS_n を全部）を、node の番号で持つ。
 function readInfluences(glb, attributes, skin, vertexCount) {
@@ -57,27 +106,30 @@ function readInfluences(glb, attributes, skin, vertexCount) {
 }
 
 // 同じ POSITION を使う primitive を 1 組にする。組の中では、点のデータ（属性と表情の形）が全部同じでなければならない。
+// 先に separateSharedAccessors を掛けるので、glb.json が書きかわることがある。
 export function vertexGroups(glb) {
-  const { json } = glb, groups = new Map(), skipped = [], indexOwner = new Map();
+  const { json } = glb, groups = new Map(), skipped = [];
+  separateSharedAccessors(json);
   (json.meshes ?? []).forEach((mesh, meshIndex) => mesh.primitives.forEach((primitive, primitiveIndex) => {
     const label = `${mesh.name ?? "mesh" + meshIndex}[${primitiveIndex}]`, position = primitive.attributes?.POSITION;
     const skip = reason => skipped.push({ label, meshIndex, primitiveIndex, reason });
     if ((primitive.mode ?? TRIANGLES) !== TRIANGLES) return skip("三角形の面ではない");
     if (primitive.indices === undefined) return skip("点の並びの表（index）が無い");
     if (position === undefined) return skip("位置が無い");
-    const layout = JSON.stringify([primitive.attributes, primitive.targets ?? []]);
-    const owner = indexOwner.get(primitive.indices);
-    if (owner !== undefined && owner !== position) throw new Error(`${label}: 同じ index を、別の点の並びで使う primitive があります`);
-    indexOwner.set(primitive.indices, position);
+    // 項目の順がちがうだけなら、同じ並びとして扱う。
+    const layout = JSON.stringify([sortedEntries(primitive.attributes), (primitive.targets ?? []).map(sortedEntries)]);
     let group = groups.get(position);
     if (!group) groups.set(position, group = { position, layout, meshIndex, attributes: primitive.attributes, targets: primitive.targets ?? [], primitives: [] });
     if (group.layout !== layout) throw new Error(`${label}: 位置は同じなのに、ほかの属性や表情の形がちがう primitive があります`);
     group.primitives.push({ label, meshIndex, primitiveIndex, primitive, material: json.materials?.[primitive.material]?.name ?? "" });
   }));
-  // 飛ばす primitive と点を共有する組は、点を詰められないので丸ごと触らない。
-  const untouched = new Set();
-  for (const item of skipped) { const position = json.meshes[item.meshIndex].primitives[item.primitiveIndex].attributes?.POSITION; if (groups.has(position)) untouched.add(position); }
-  for (const position of untouched) { for (const item of groups.get(position).primitives) skipped.push({ ...item, reason: "扱えない primitive と点を共有している" }); groups.delete(position); }
+  // 飛ばす primitive と点のデータを共有する組は、点を詰められないので丸ごと触らない。
+  const frozen = new Set(skipped.flatMap(item => accessorsOf(json.meshes[item.meshIndex].primitives[item.primitiveIndex])));
+  for (const [position, group] of [...groups]) {
+    if (![...Object.values(group.attributes), ...group.targets.flatMap(target => Object.values(target))].some(index => frozen.has(index))) continue;
+    for (const item of group.primitives) skipped.push({ ...item, reason: "扱えない primitive と点のデータを共有している" });
+    groups.delete(position);
+  }
   return { groups: [...groups.values()], skipped };
 }
 
@@ -85,7 +137,9 @@ export function vertexGroups(glb) {
 export function loadGroup(glb, group, nodes = vrmNodes(glb.json)) {
   const { json } = glb, accessor = json.accessors[group.position];
   if (accessor.type !== "VEC3" || accessor.componentType !== 5126) throw new Error("位置が float の VEC3 ではありません");
-  const positions = readNumbers(glb, group.position), vertexCount = accessor.count;
+  const positions = readNumbers(glb, group.position), vertexCount = accessor.count, label = group.primitives[0].label;
+  if (!positions.every(Number.isFinite)) throw new Error(`${label}: 位置に、数でない値があります`);
+  for (const index of [...Object.values(group.attributes), ...group.targets.flatMap(target => Object.values(target))]) if (json.accessors[index].count !== vertexCount) throw new Error(`${label}: accessor ${index} の点の数が、位置の点の数と合いません`);
   const morphs = group.targets.map(target => target.POSITION === undefined ? null : readNumbers(glb, target.POSITION));
   const morphMoved = new Uint8Array(vertexCount);
   for (const deltas of morphs) if (deltas) for (let v = 0; v < vertexCount; v++) if (Math.hypot(deltas[v * 3], deltas[v * 3 + 1], deltas[v * 3 + 2]) > MORPH_MOVE_EPSILON) morphMoved[v] = 1;
@@ -106,12 +160,17 @@ export function loadGroup(glb, group, nodes = vrmNodes(glb.json)) {
     ...group, vertexCount, positions, morphs, morphMoved, influences, finger, spring, blended,
     normals: group.attributes.NORMAL === undefined ? null : readNumbers(glb, group.attributes.NORMAL),
     uvs: group.attributes.TEXCOORD_0 === undefined ? null : readNumbers(glb, group.attributes.TEXCOORD_0),
-    indices: group.primitives.map(item => Uint32Array.from(readNumbers(glb, item.primitive.indices)))
+    indices: group.primitives.map(item => {
+      const indices = Uint32Array.from(readNumbers(glb, item.primitive.indices));
+      if (indices.length % 3) throw new Error(`${item.label}: 点の並びの表（index）の数が、3 の倍数ではありません`);
+      if (indices.some(v => v >= vertexCount)) throw new Error(`${item.label}: 点の並びの表（index）が、無い点を指しています`);
+      return indices;
+    })
   };
 }
 
 export function triangleCount(json) {
   let total = 0;
-  for (const mesh of json.meshes ?? []) for (const primitive of mesh.primitives) if ((primitive.mode ?? TRIANGLES) === TRIANGLES && primitive.indices !== undefined) total += json.accessors[primitive.indices].count / 3;
+  for (const mesh of json.meshes ?? []) for (const primitive of mesh.primitives) if ((primitive.mode ?? TRIANGLES) === TRIANGLES && primitive.indices !== undefined) total += Math.floor(json.accessors[primitive.indices].count / 3);
   return total;
 }

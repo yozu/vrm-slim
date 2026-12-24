@@ -9,15 +9,46 @@ import { createRequire } from "node:module";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".vrm": "model/gltf-binary", ".glb": "model/gltf-binary" };
 const VIEWPORT = { width: 1720, height: 800 };
+const require = createRequire(import.meta.url);
 
-// このフォルダの中のファイルと、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
+// 部品（npm のパッケージ）が入っているフォルダを探す。この道具がほかのプロジェクトの node_modules に入っていても見つかるように、
+// 場所を決め打ちにせず、Node の探し方に任せる。
+function packageFolder(name) {
+  let folder;
+  try { folder = path.dirname(require.resolve(name)); } catch { throw new Error(`絵を比べるには ${name} が要ります（npm install ${name}）`); }
+  for (;;) {
+    const manifest = path.join(folder, "package.json");
+    if (fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest, "utf8")).name === name) return folder;
+    const parent = path.dirname(folder);
+    if (parent === folder) throw new Error(`${name} のフォルダが見つかりません`);
+    folder = parent;
+  }
+}
+
+// 絵を描くページと、ページが使う部品と、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
 function serve(models) {
+  // アドレスの先頭 → 中身を返してよいフォルダ。
+  const folders = { "/compare/": path.join(ROOT, "compare"), "/modules/three/": packageFolder("three"), "/modules/three-vrm/": packageFolder("@pixiv/three-vrm") };
+  const locate = name => {
+    if (models[name]) return models[name];
+    for (const [prefix, folder] of Object.entries(folders)) {
+      if (!name.startsWith(prefix)) continue;
+      const file = path.resolve(folder, name.slice(prefix.length));
+      // フォルダの外（.. でさかのぼった先）は返さない。
+      return file.startsWith(folder + path.sep) ? file : null;
+    }
+    return null;
+  };
   const server = http.createServer((request, response) => {
-    const name = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-    const file = models[name] ?? path.join(ROOT, name);
-    if (!models[name] && !(file.startsWith(path.join(ROOT, "node_modules") + path.sep) || file.startsWith(path.join(ROOT, "compare") + path.sep))) { response.writeHead(403).end(); return; }
+    const refuse = status => { response.writeHead(status).end(); };
+    // ほかのサイトのページが、名前を付けかえてこのサーバーを読むのを防ぐため、自分のアドレスあての要求だけに答える。
+    if (request.headers.host !== `127.0.0.1:${server.address().port}`) return refuse(403);
+    let name;
+    try { name = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname); } catch { return refuse(400); }
+    const file = name.includes("\0") ? null : locate(name);
+    if (!file) return refuse(403);
     fs.readFile(file, (error, data) => {
-      if (error) { response.writeHead(404).end(); return; }
+      if (error) return refuse(404);
       response.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" }).end(data);
     });
   });
@@ -47,23 +78,25 @@ function shots({ humanoid, expressions }) {
 export async function compare(beforePath, afterPath, outDir) {
   let chromium;
   // require で探す（NODE_PATH に入れた playwright も見つかるように）。
-  try { ({ chromium } = createRequire(import.meta.url)("playwright")); } catch { throw new Error("絵を比べるには playwright が要ります（npm install playwright）"); }
+  try { ({ chromium } = require("playwright")); } catch { throw new Error("絵を比べるには playwright が要ります（npm install playwright）"); }
   fs.mkdirSync(outDir, { recursive: true });
   const server = await serve({ "/before.vrm": path.resolve(beforePath), "/after.vrm": path.resolve(afterPath) }), origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
+  // Windows では、画面の無いブラウザーでも GPU で描けるように、描き方を指定する。ほかの OS はブラウザーに任せる。
+  const browser = await chromium.launch({ args: process.platform === "win32" ? ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] : [] });
   try {
     const page = await browser.newPage({ viewport: VIEWPORT }), errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     await page.goto(origin + "/compare/page.html");
     await page.waitForFunction(() => typeof window.ready === "function");
-    const info = await page.evaluate(() => window.ready("/before.vrm", "/after.vrm")), results = [];
+    // モデルを読めなかったときは、ページの中のエラーの文を付けて知らせる。
+    const info = await page.evaluate(() => window.ready("/before.vrm", "/after.vrm")).catch(error => { throw new Error("モデルを描く用意ができませんでした: " + [String(error.message).split("\n")[0], ...errors].join(" / ")); }), results = [];
     for (const { title, file, ...spec } of shots(info)) {
       const { png, ...stats } = await page.evaluate(input => window.shot(input), { title, ...spec });
       fs.writeFileSync(path.join(outDir, file + ".png"), Buffer.from(png.split(",")[1], "base64"));
       results.push({ title, file: file + ".png", ...stats });
     }
     if (errors.length) throw new Error("絵を描くページでエラーが出ました: " + errors.join(" / "));
-    const summary = { before: beforePath, after: afterPath, triangles: info.triangles, shots: results };
+    const summary = { before: path.basename(beforePath), after: path.basename(afterPath), triangles: info.triangles, shots: results };
     fs.writeFileSync(path.join(outDir, "compare.json"), JSON.stringify(summary, null, 1));
     return summary;
   } finally { await browser.close(); server.close(); }

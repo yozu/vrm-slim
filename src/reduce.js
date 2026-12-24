@@ -3,7 +3,7 @@
 import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { parseGlb, packGlb, readElements, pickElements, indexBytes, accessorShape, rebuild, TARGET_VERTICES, TARGET_INDICES } from "./glb.js";
 import { vertexGroups, loadGroup, vrmNodes, weldKeys, triangleCount } from "./model.js";
-import { surface, correspond, measure, textureShift } from "./distance.js";
+import { surface, compareSurfaces, measure, flipped, partnerReach, VERIFY_DENSITY } from "./distance.js";
 import { shapeStates, textureField, worstByKind } from "./states.js";
 
 const MILLIMETERS = 1000, POSITION_STRIDE = 3, LOCK = 1;
@@ -22,8 +22,12 @@ export const defaults = {
   // ずれを測る姿勢の数と、骨 1 本を回す角度の幅（度）。姿勢は種から決まり、毎回同じになる。
   poses: 12,
   poseDegrees: [20, 60],
+  // 人型の骨（VRM の腕・脚・首・背骨など）を 1 本ずつ曲げて測るときの角度。0 なら測らない。
+  bendDegrees: 110,
+  // 部品を 1 つ始めるたびに呼ぶ関数（進み具合を出すため）。
+  onProgress: null,
   // 「測って、ずれた所を固定して、減らし直す」をくり返す回数の上限。
-  rounds: 12,
+  rounds: 24,
   // 属性のちがいを、位置のずれ（m）に換算するときの重さ。大きいほど、その属性が変わる所（影の境目・絵の境目・関節）を残す。
   attributeWeights: { normal: 0.002, uv: 0.01, bone: 0.01 },
   // 表情で動く点を固定する。固定しなくても、表情を 1 つずつ付けた形でずれを測り、上限を守る。
@@ -78,7 +82,7 @@ function attributeTable(group, { normal: NORMAL_WEIGHT, uv: UV_WEIGHT, bone: BON
 
 function lockedVertices(group, border, options, json) {
   const locks = new Uint8Array(group.vertexCount), counts = { morph: 0, finger: 0, bone: 0, border: 0 };
-  const pattern = options.lockBones ? new RegExp(options.lockBones, "i") : null, influences = group.influences;
+  const pattern = options.lockBones ? toPattern(options.lockBones) : null, influences = group.influences;
   for (let v = 0; v < group.vertexCount; v++) {
     let named = false;
     if (pattern && influences) for (let k = 0; k < influences.perVertex && !named; k++) { const node = influences.nodes[v * influences.perVertex + k]; named = node >= 0 && pattern.test(json.nodes[node].name ?? ""); }
@@ -94,14 +98,32 @@ function neighbours(positions, source) {
   for (const v of new Set(source)) { const list = members.get(keys[v]); if (list) list.push(v); else members.set(keys[v], [v]); }
   const link = (a, b) => { const set = linked.get(keys[a]); if (set) set.add(keys[b]); else linked.set(keys[a], new Set([keys[b]])); };
   for (let t = 0; t < source.length; t += 3) for (let k = 0; k < 3; k++) { link(source[t + k], source[t + (k + 1) % 3]); link(source[t + (k + 1) % 3], source[t + k]); }
-  return { twins: v => members.get(keys[v]), around: v => [...linked.get(keys[v]) ?? []].flatMap(key => members.get(key)) };
+  return { keys, twins: v => members.get(keys[v]), around: v => [...linked.get(keys[v]) ?? []].flatMap(key => members.get(key)) };
 }
 
-// meshoptimizer に渡す誤差の上限を、ずれの上限の何倍にするか。大きい方から順に試し、三角がいちばん少ない結果を取る。
+// meshoptimizer に渡す誤差の上限を、ずれの上限の何倍にするか。順に試し、三角がいちばん少ない結果を取る。
 // meshoptimizer の誤差は見積もりで、実際のずれと合わないことがある（開いたふちや、骨を曲げた姿勢）。だから下で実際に測る。
-const ERROR_SCALES = [8, 4, 2, 1];
+const ERROR_SCALES = [1, 2];
+// ずれを測る所の細かさ（三角の 1 辺を何等分するか）。まず粗く測って固定する点を決め、収まったら細かく測って仕上げる。
+// 細かい方は、でき上がりの確かめ（verify）と同じ細かさ。
+const COARSE_DENSITY = 3;
+// 骨を曲げた姿勢の上限には、この余裕を掛けて守る。確かめのときに別の姿勢で測っても、上限に収まりやすくするため。
+const POSED_MARGIN = 0.8;
 
-// 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、そのまわりの点を固定して減らし直す。
+// 1 回減らした結果を測り、上限を超えた所を返す。
+function examine(source, indices, group, mesh, original, states, texture, density) {
+  const [still, ...moving] = states;
+  const compared = compareSurfaces(group.positions, source, indices, { original, field: texture?.field, density, restLimit: still.limit, textureLimit: texture?.limit, reach: partnerReach(still.limit, texture?.limit) });
+  const results = [{ kind: "rest", toMm: still.toMm, ...compared.rest }, ...moving.map(state => ({ kind: state.kind, toMm: state.toMm, ...measure(state.positions, compared.pairs, state.limit, state.together) }))];
+  if (texture) results.push({ kind: "texture", toMm: texture.toMm, ...compared.texture });
+  // 超えた所の「元の面の側の点」。これを残せば、その所の形は元に戻る。
+  const restore = new Set(results.flatMap(result => [...result.offenders]));
+  // 裏返った三角の点は、もう残っている点なので、そのまわりの点を残して形を戻す。
+  const surround = flipped(group.positions, mesh.keys, source, indices).offenders;
+  return { results, restore, surround };
+}
+
+// 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、その所の元の点を固定して減らし直す。
 // これを、どの姿勢でも上限に収まるまでくり返す。収まらなければ、その部品は減らさない。
 function simplifyWithinLimits(source, group, attributes, baseLocks, target, states, texture, rounds) {
   const original = surface(group.positions, source), mesh = neighbours(group.positions, source);
@@ -109,27 +131,41 @@ function simplifyWithinLimits(source, group, attributes, baseLocks, target, stat
   let best = { indices: source, measured: worstByKind([]), rounds: 0 };
   for (const scale of ERROR_SCALES) {
     const locks = Uint8Array.from(baseLocks);
+    let density = COARSE_DENSITY;
     for (let round = 1; round <= rounds; round++) {
       const [indices] = MeshoptSimplifier.simplifyWithAttributes(source, group.positions, POSITION_STRIDE, table.table, table.stride, table.weights, locks, target, states[0].limit * scale, ["ErrorAbsolute"]);
       if (indices.length >= best.indices.length) break;
-      // 元の姿勢で「対応する所」の組を作り、その組の距離を姿勢ごとに測る。
-      const pairs = correspond(group.positions, source, indices, original), results = states.map(state => ({ kind: state.kind, ...measure(state.positions, pairs, state.limit) }));
-      if (texture) results.push({ kind: "texture", ...textureShift(group.positions, texture.field, source, indices, original, texture.limit) });
-      const offenders = new Set(results.flatMap(result => [...result.offenders]));
-      if (!offenders.size) { best = { indices, measured: worstByKind(results), rounds: round }; break; }
-      // 超えた点と、そのとなりの点を固定する（重なった点も一緒に）。
-      for (const v of offenders) for (const near of [...mesh.twins(v), ...mesh.around(v)]) locks[near] = LOCK;
+      let { results, restore, surround } = examine(source, indices, group, mesh, original, states, texture, density);
+      // 粗い測り方で収まったら、細かい測り方に切りかえて測り直す。
+      if (!restore.size && !surround.size && density !== VERIFY_DENSITY) ({ results, restore, surround } = examine(source, indices, group, mesh, original, states, texture, density = VERIFY_DENSITY));
+      if (!restore.size && !surround.size) { best = { indices, measured: worstByKind(results), rounds: round }; break; }
+      // 固定する点を足す。足す点が無ければ（もう全部固定してあるのに超えているなら）、そのまわりの点まで広げる。
+      let added = 0;
+      const lock = v => { for (const twin of mesh.twins(v)) if (!locks[twin]) { locks[twin] = LOCK; added++; } };
+      for (const v of restore) lock(v);
+      for (const v of surround) for (const near of mesh.around(v)) lock(near);
+      if (!added) for (const v of restore) for (const near of mesh.around(v)) lock(near);
+      if (!added) break;
     }
     if (best.indices.length <= target) break;
   }
   return best;
 }
 
-function ratioFor(item, options) {
-  const names = [item.label, item.material];
-  if (options.skip && names.some(name => new RegExp(options.skip, "i").test(name))) return 1;
-  for (const [pattern, ratio] of options.parts) if (names.some(name => new RegExp(pattern, "i").test(name))) return ratio;
-  return options.ratio;
+// 名前に当てる正規表現を作る（大文字と小文字は区別しない）。書き方がまちがっていれば、分かる文でエラーにする。
+function toPattern(text) {
+  try { return new RegExp(text, "i"); } catch { throw new Error("正規表現の書き方が正しくありません: " + text); }
+}
+
+// 部品ごとの「残す割合」を返す関数を作る。skip に合う部品は 1（触らない）。
+function ratioChooser(options) {
+  const skips = [options.skip ?? []].flat().map(toPattern), parts = options.parts.map(([text, ratio]) => [toPattern(text), ratio]);
+  return item => {
+    const names = [item.label, item.material];
+    if (skips.some(skip => names.some(name => skip.test(name)))) return 1;
+    for (const [match, ratio] of parts) if (names.some(name => match.test(name))) return ratio;
+    return options.ratio;
+  };
 }
 
 // file: GLB / VRM のバイト列。返り値: { file: 減らした後のバイト列, report }。
@@ -137,16 +173,18 @@ export async function reduce(file, userOptions = {}) {
   const options = { ...defaults, ...userOptions };
   if (!(options.maxErrorMm > 0 && options.maxPosedErrorMm > 0 && options.maxTextureShiftMm > 0)) throw new Error("ずれの上限は 0 より大きい数にしてください");
   for (const ratio of [options.ratio, ...options.parts.map(part => part[1])]) if (!(ratio > 0 && ratio <= 1)) throw new Error("残す割合は 0 より大きく 1 以下にしてください");
+  const ratioFor = ratioChooser(options);
   await MeshoptSimplifier.ready;
   const glb = parseGlb(file), nodes = vrmNodes(glb.json), before = triangleCount(glb.json);
   const { groups, skipped } = vertexGroups(glb), loaded = groups.map(group => loadGroup(glb, group, nodes)), borders = sharedBorders(loaded);
   const rewrites = new Map(), parts = [], remaps = [];
   loaded.forEach((group, g) => {
     const attributes = attributeTable(group, options.attributeWeights), { locks, counts } = lockedVertices(group, borders[g], options, glb.json);
-    const states = shapeStates(glb, group, options);
+    const states = shapeStates(glb, group, nodes, options, 1, POSED_MARGIN);
     const results = group.primitives.map((item, p) => {
-      const source = group.indices[p], ratio = ratioFor(item, options), target = Math.floor(source.length / 3 * ratio) * 3;
-      const field = textureField(group, source), texture = field && { field, limit: options.maxTextureShiftMm / MILLIMETERS };
+      const source = group.indices[p], ratio = ratioFor(item), target = Math.floor(source.length / 3 * ratio) * 3;
+      const field = textureField(group, source), texture = field && { field, limit: options.maxTextureShiftMm / states[0].toMm, toMm: states[0].toMm };
+      options.onProgress?.({ part: item.label, triangles: source.length / 3, index: parts.length });
       const result = ratio < 1 && source.length > 3 ? simplifyWithinLimits(source, group, attributes, locks, target, states, texture, options.rounds) : { indices: source, measured: worstByKind([]) };
       parts.push({
         name: item.label, material: item.material, trianglesBefore: source.length / 3, trianglesAfter: result.indices.length / 3, targetRatio: ratio,
@@ -163,7 +201,6 @@ export async function reduce(file, userOptions = {}) {
     const vertexAccessors = new Set([...Object.values(group.attributes), ...group.targets.flatMap(target => Object.values(target))]);
     for (const index of vertexAccessors) {
       if (rewrites.has(index)) throw new Error(`accessor ${index} を、別の点の並びでも使っています`);
-      if (glb.json.accessors[index].count !== group.vertexCount) throw new Error(`accessor ${index} の点の数が、位置の点の数と合いません`);
       rewrites.set(index, { bytes: pickElements(readElements(glb, index), accessorShape(glb.json.accessors[index]).elementBytes, kept), count: kept.length, target: TARGET_VERTICES });
     }
     group.primitives.forEach((item, p) => {

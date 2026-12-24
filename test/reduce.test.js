@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reduce, verify } from "../src/index.js";
-import { parseGlb, readElements } from "../src/glb.js";
+import { parseGlb, packGlb, readElements, readNumbers } from "../src/glb.js";
 import { grid, tube, buildGlb } from "./helpers.js";
 
 const triangles = file => { const { json } = parseGlb(file); return json.accessors[json.meshes[0].primitives[0].indices].count / 3; };
@@ -35,9 +35,10 @@ test("骨で曲がる筒は、曲げた姿勢でのずれも上限に収まる",
   assert.deepEqual(checked.problems, []);
   assert.ok(report.parts[0].posedMm <= limits.maxPosedErrorMm + 1e-3);
   assert.ok(report.trianglesAfter < report.trianglesBefore);
-  // 曲がる所（真ん中）を気にしないで減らした場合より、三角が多く残る。
+  // 曲げた姿勢を気にしないで減らすと、三角はもっと減るが、曲げたときのずれが上限を超える（＝曲げた姿勢を測って守っている）。
   const careless = await reduce(source, { ...limits, maxPosedErrorMm: 1000 });
-  assert.ok(careless.report.trianglesAfter <= report.trianglesAfter);
+  assert.ok(careless.report.trianglesAfter < report.trianglesAfter);
+  assert.match(verify(source, careless.file, limits).warnings.join("\n"), /骨を曲げた姿勢でのずれ/);
 });
 
 test("表情で出っぱる所は、表情を付けた形でのずれが上限に収まるように残る", async () => {
@@ -84,4 +85,63 @@ test("設定の値がおかしいときは、エラーにする", async () => {
   const source = buildGlb(grid(4, 1));
   await assert.rejects(reduce(source, { ratio: 0 }), /割合/);
   await assert.rejects(reduce(source, { maxErrorMm: 0 }), /上限/);
+});
+
+const BUMPS = (x, z) => Math.sin(x * 8) * Math.sin(z * 8) * 0.05;
+
+test("上限より大きくずれたファイルは、確かめで見つかる", async () => {
+  const source = buildGlb(grid(40, 1, BUMPS)), { file } = await reduce(source, { ratio: 0.05, maxErrorMm: 5, maxTextureShiftMm: 10 });
+  assert.deepEqual(verify(source, file, { maxErrorMm: 5, maxTextureShiftMm: 10 }).problems, []);
+  assert.match(verify(source, file, { maxErrorMm: 0.5, maxTextureShiftMm: 10 }).problems.join("\n"), /元の姿勢でのずれ/);
+});
+
+test("裏返った三角があるファイルは、確かめで見つかる", async () => {
+  const source = buildGlb(grid(20, 1)), { file } = await reduce(source, { ratio: 0.25 });
+  const glb = parseGlb(file), accessor = glb.json.accessors[glb.json.meshes[0].primitives[0].indices], bytes = accessor.componentType === 5125 ? 4 : 2;
+  // 最初の三角の、2 つ目と 3 つ目の点を入れかえる。
+  const start = file.length - glb.bin.length + (glb.json.bufferViews[accessor.bufferView].byteOffset ?? 0) + (accessor.byteOffset ?? 0), flippedFile = Buffer.from(file);
+  file.copy(flippedFile, start + bytes, start + bytes * 2, start + bytes * 3);
+  file.copy(flippedFile, start + bytes * 2, start + bytes, start + bytes * 2);
+  assert.match(verify(source, flippedFile).problems.join("\n"), /裏返った三角/);
+});
+
+// 同じ形を横にずらした 2 つ目の部品を足す。Blender の書き出しと同じく、三角の並びと UV の accessor は 1 つ目と共有する。
+function withTwin(file, shift, twin = {}) {
+  const { json, bin } = parseGlb(file), first = json.meshes[0].primitives[0], source = json.accessors[first.attributes.POSITION];
+  const positions = Float32Array.from(readNumbers({ json, bin }, first.attributes.POSITION), (value, i) => i % 3 === 0 ? value + shift : value), bytes = Buffer.from(positions.buffer);
+  json.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: bytes.length });
+  json.accessors.push({ ...source, bufferView: json.bufferViews.length - 1, min: [source.min[0] + shift, source.min[1], source.min[2]], max: [source.max[0] + shift, source.max[1], source.max[2]] });
+  json.meshes.push({ name: "twin", primitives: [{ ...first, attributes: { ...first.attributes, POSITION: json.accessors.length - 1 }, ...twin }] });
+  json.nodes.push({ name: "twin", mesh: 1 });
+  json.scenes[0].nodes.push(json.nodes.length - 1);
+  json.buffers[0].byteLength = bin.length + bytes.length;
+  return packGlb(json, Buffer.concat([bin, bytes]));
+}
+
+test("複数の部品が同じ accessor を共有するファイル（Blender の書き出し）も、減らせる", async () => {
+  const source = withTwin(buildGlb(grid(20, 1, BUMPS)), 2), { file, report } = await reduce(source, { ratio: 0.25, maxErrorMm: 2, maxTextureShiftMm: 4 });
+  assert.deepEqual(verify(source, file, { maxErrorMm: 2, maxTextureShiftMm: 4 }).problems, []);
+  assert.equal(report.parts.length, 2);
+  for (const part of report.parts) assert.ok(part.trianglesAfter < part.trianglesBefore, part.name);
+  const [one, two] = parseGlb(file).json.meshes.map(mesh => mesh.primitives[0]);
+  assert.notEqual(one.indices, two.indices);
+  assert.notEqual(one.attributes.TEXCOORD_0, two.attributes.TEXCOORD_0);
+});
+
+test("扱えない部品が、減らす部品と accessor を共有していても、扱えない部品のデータは変わらない", async () => {
+  const LINES = 1, source = withTwin(buildGlb(grid(20, 1)), 2, { mode: LINES }), { file, report } = await reduce(source, { ratio: 0.25 });
+  assert.deepEqual(verify(source, file).problems, []);
+  assert.deepEqual(report.skipped.map(item => item.name), ["twin[0]"]);
+  assert.ok(report.trianglesAfter < report.trianglesBefore);
+  const before = parseGlb(source), after = parseGlb(file), lines = after.json.meshes[1].primitives[0], linesBefore = before.json.meshes[1].primitives[0];
+  for (const [now, old] of [[lines.indices, linesBefore.indices], [lines.attributes.TEXCOORD_0, linesBefore.attributes.TEXCOORD_0], [lines.attributes.POSITION, linesBefore.attributes.POSITION]]) assert.ok(readElements(after, now).equals(readElements(before, old)));
+});
+
+test("正規表現の書き方がまちがっているときは、分かる文でエラーにする", async () => {
+  await assert.rejects(reduce(buildGlb(grid(4, 1)), { skip: ["("] }), /正規表現/);
+});
+
+test("skip に合う部品は触らない（いくつでも書ける）", async () => {
+  const source = withTwin(buildGlb(grid(20, 1)), 2), { report } = await reduce(source, { ratio: 0.25, skip: ["nothing", "^twin"] });
+  assert.deepEqual(report.parts.map(part => part.trianglesAfter < part.trianglesBefore), [true, false]);
 });

@@ -20,6 +20,46 @@ const UNSUPPORTED_EXTENSIONS = ["KHR_draco_mesh_compression", "EXT_meshopt_compr
 const padded = n => Math.ceil(n / ALIGNMENT) * ALIGNMENT;
 const view = buffer => new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 
+const isCount = value => Number.isInteger(value) && value >= 0;
+const isOffset = value => value === undefined || isCount(value);
+
+// JSON に書かれた番号と長さが、データの中に収まっているかを確かめる。
+// こわれたファイルや、わざと作られたファイルで、メモリを使い切ったり、データの外を読んだりしないため。
+function checkLayout(json, bin) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("GLB の JSON が、決まった形ではありません");
+  for (const key of ["accessors", "bufferViews", "meshes", "nodes", "skins", "images", "materials"]) if (json[key] !== undefined && !Array.isArray(json[key])) throw new Error(`GLB の JSON の ${key} が、一覧ではありません`);
+  const views = json.bufferViews ?? [];
+  views.forEach((bufferView, index) => {
+    if (!bufferView || bufferView.buffer !== 0 || !isOffset(bufferView.byteOffset) || !isCount(bufferView.byteLength) || (bufferView.byteStride !== undefined && !(Number.isInteger(bufferView.byteStride) && bufferView.byteStride > 0))) throw new Error(`bufferView ${index} の書き方が正しくありません`);
+    if ((bufferView.byteOffset ?? 0) + bufferView.byteLength > bin.length) throw new Error(`bufferView ${index} がデータの外を指しています`);
+  });
+  // range: bufferView の中の、start から length バイトが収まっているか。
+  const inside = (viewIndex, start, length) => { const bufferView = views[viewIndex]; return Boolean(bufferView) && isOffset(start) && (start ?? 0) + length <= bufferView.byteLength; };
+  (json.accessors ?? []).forEach((accessor, index) => {
+    if (!accessor || !isCount(accessor.count) || !isOffset(accessor.byteOffset)) throw new Error(`accessor ${index} の書き方が正しくありません`);
+    const { elementBytes } = accessorShape(accessor);
+    if (accessor.bufferView !== undefined) {
+      const stride = views[accessor.bufferView]?.byteStride ?? elementBytes;
+      if (stride < elementBytes || !inside(accessor.bufferView, accessor.byteOffset, accessor.count ? (accessor.count - 1) * stride + elementBytes : 0)) throw new Error(`accessor ${index} がデータの外を指しています`);
+    // データを持たない accessor は中身が全部 0。点 1 つには必ず 1 バイト以上のデータがあるので、データより多い数は受け付けない。
+    } else if (accessor.count > bin.length) throw new Error(`accessor ${index} の数（${accessor.count}）が、ファイルの大きさに合いません`);
+    if (accessor.sparse !== undefined) {
+      const { count, indices, values } = accessor.sparse ?? {}, indexInfo = COMPONENT_INFO[indices?.componentType];
+      if (!isCount(count) || count > accessor.count || !indexInfo || !values) throw new Error(`accessor ${index} の sparse の書き方が正しくありません`);
+      if (!inside(indices.bufferView, indices.byteOffset, count * indexInfo.bytes) || !inside(values.bufferView, values.byteOffset, count * elementBytes)) throw new Error(`accessor ${index} の sparse がデータの外を指しています`);
+    }
+  });
+  (json.meshes ?? []).forEach((mesh, index) => {
+    if (!mesh || !Array.isArray(mesh.primitives)) throw new Error(`mesh ${index} に primitives がありません`);
+    const known = value => value === undefined || (isCount(value) && value < (json.accessors ?? []).length);
+    for (const primitive of mesh.primitives) {
+      if (!primitive || typeof primitive !== "object") throw new Error(`mesh ${index} の primitive の書き方が正しくありません`);
+      const used = [primitive.indices, ...Object.values(primitive.attributes ?? {}), ...(primitive.targets ?? []).flatMap(target => Object.values(target ?? {}))];
+      if (!used.every(known)) throw new Error(`mesh ${index} が、無い accessor を指しています`);
+    }
+  });
+}
+
 export function parseGlb(file) {
   if (file.length < HEADER_BYTES + CHUNK_HEADER_BYTES || file.readUInt32LE(0) !== GLB_MAGIC) throw new Error("GLB（.glb / .vrm）ではありません");
   if (file.readUInt32LE(4) !== GLB_VERSION) throw new Error("glTF 2.0 の GLB だけ扱えます");
@@ -29,11 +69,16 @@ export function parseGlb(file) {
   if (binHeader + CHUNK_HEADER_BYTES > file.length || file.readUInt32LE(binHeader + 4) !== CHUNK_BIN) throw new Error("GLB にデータの部分がありません");
   const binLength = file.readUInt32LE(binHeader), binStart = binHeader + CHUNK_HEADER_BYTES;
   if (binStart + binLength > file.length) throw new Error("GLB のデータの長さが、ファイルの大きさを超えています");
-  const json = JSON.parse(file.toString("utf8", jsonStart, binHeader));
-  const blocked = (json.extensionsUsed ?? []).filter(name => UNSUPPORTED_EXTENSIONS.includes(name));
+  // データの後ろに別のかたまりがあると、書き出すときに失われるので、扱わない。
+  if (file.length - (binStart + binLength) >= CHUNK_HEADER_BYTES) throw new Error("GLB のデータの後ろに、知らないかたまりがあります。このファイルは扱えません");
+  let json;
+  try { json = JSON.parse(file.toString("utf8", jsonStart, binHeader)); } catch (error) { throw new Error("GLB の JSON を読めません: " + error.message); }
+  const blocked = (json?.extensionsUsed ?? []).filter(name => UNSUPPORTED_EXTENSIONS.includes(name));
   if (blocked.length) throw new Error("データを圧縮する拡張を使ったファイルは扱えません: " + blocked.join(", "));
-  if (json.buffers?.length !== 1 || json.buffers[0].uri) throw new Error("データが 1 つにまとまった GLB だけ扱えます");
-  return { json, bin: file.subarray(binStart, binStart + binLength) };
+  if (json?.buffers?.length !== 1 || json.buffers[0].uri) throw new Error("データが 1 つにまとまった GLB だけ扱えます");
+  const bin = file.subarray(binStart, binStart + binLength);
+  checkLayout(json, bin);
+  return { json, bin };
 }
 
 export function packGlb(json, bin) {
@@ -52,8 +97,8 @@ export function packGlb(json, bin) {
 }
 
 export function accessorShape(accessor) {
-  const info = COMPONENT_INFO[accessor.componentType], components = TYPE_COMPONENTS[accessor.type];
-  if (!info || !components) throw new Error(`accessor の型が分かりません: ${accessor.componentType} ${accessor.type}`);
+  const info = COMPONENT_INFO[accessor?.componentType], components = TYPE_COMPONENTS[accessor?.type];
+  if (!info || !components) throw new Error(`accessor の型が分かりません: ${accessor?.componentType} ${accessor?.type}`);
   return { info, components, elementBytes: info.bytes * components };
 }
 
@@ -66,7 +111,6 @@ export function readElements({ json, bin }, index) {
   if (accessor.bufferView !== undefined) {
     const bufferView = json.bufferViews[accessor.bufferView];
     const start = (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0), stride = bufferView.byteStride ?? elementBytes;
-    if (start + (accessor.count - 1) * stride + elementBytes > bin.length) throw new Error(`accessor ${index} がデータの外を指しています`);
     for (let i = 0; i < accessor.count; i++) bin.copy(out, i * elementBytes, start + i * stride, start + i * stride + elementBytes);
   }
   if (accessor.sparse) {
@@ -140,6 +184,11 @@ function bufferViewReferences(json) {
 // rewrites: Map(accessor の番号 → { bytes, count, componentType?, target })。glb.json はこの場で書きかわる。
 export function rebuild(glb, rewrites) {
   const { json, bin } = glb, payloads = new Map();
+  // 元のファイルで、どこからも使われていない bufferView があれば止める。
+  // 知らない拡張が、別の名前の項目から使っているかもしれず、その場合は詰め直しで番号がずれてこわれるため。
+  const usedBefore = new Set(bufferViewReferences(json).map(([owner, key]) => owner[key]));
+  const orphans = json.bufferViews.map((_, index) => index).filter(index => !usedBefore.has(index));
+  if (orphans.length) throw new Error(`どこから使われているか分からない bufferView があるので、このファイルは扱えません（番号: ${orphans.slice(0, 8).join(", ")}）`);
   const add = (bytes, extra = {}) => { json.bufferViews.push({ buffer: 0, byteLength: bytes.length, ...extra }); payloads.set(json.bufferViews.length - 1, bytes); return json.bufferViews.length - 1; };
   for (const [index, rewrite] of rewrites) {
     const accessor = json.accessors[index], wasSparse = Boolean(accessor.sparse) && accessor.bufferView === undefined;

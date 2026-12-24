@@ -1,15 +1,10 @@
 // 減らした後のファイルを、元のファイルと突き合わせて確かめる。減らす処理とは別の道筋で調べる。
 import { parseGlb, readElements, readNumbers, accessorShape } from "./glb.js";
-import { vertexGroups, loadGroup, weldKeys } from "./model.js";
-import { correspond, measure, textureShift } from "./distance.js";
+import { vertexGroups, loadGroup, weldKeys, vrmNodes } from "./model.js";
+import { compareSurfaces, measure, flipped, partnerReach, VERIFY_DENSITY } from "./distance.js";
 import { shapeStates, textureField, worstByKind } from "./states.js";
 import { defaults } from "./reduce.js";
 
-const MILLIMETERS = 1000;
-// 計算の丸めの分だけ、上限との比べをゆるめる（mm）。
-const TOLERANCE_MM = 0.001;
-// 絵のずれを測るとき、相手を探す広さを、上限の何倍にするか（上限を超えた所の大きさも報告できるように、上限より広く探す）。
-const TEXTURE_REACH_PER_LIMIT = 3;
 // 減らすときに使った種（1 から）と重ならない種で、姿勢を作って測り直す。
 const VERIFY_SEED_START = 101;
 
@@ -57,8 +52,9 @@ function openEdges(positions, indices) {
 export function verify(beforeFile, afterFile, userLimits = {}) {
   const limits = { ...defaults, ...userLimits };
   const before = parseGlb(beforeFile), after = parseGlb(afterFile), problems = [], warnings = [], parts = [];
-  sameSettings(before, after, problems);
+  // vertexGroups は、複数の部品が共有する accessor を分ける（reduce と同じ決まりで）。設定を比べるのは、その後。
   const groupsBefore = vertexGroups(before).groups, groupsAfter = vertexGroups(after).groups;
+  sameSettings(before, after, problems);
   if (groupsBefore.length !== groupsAfter.length) problems.push("点の組の数が変わっています");
   else groupsBefore.forEach((group, g) => {
     const old = loadGroup(before, group), now = loadGroup(after, groupsAfter[g]);
@@ -67,7 +63,7 @@ export function verify(beforeFile, afterFile, userLimits = {}) {
     let cursor = 0, moved = 0;
     for (let v = 0; v < now.vertexCount; v++) { while (cursor < oldRecords.length && oldRecords[cursor] !== newRecords[v]) cursor++; if (cursor >= oldRecords.length) { moved++; origin[v] = 0; } else origin[v] = cursor++; }
     if (moved) problems.push(`${group.primitives[0].label}: 元に無い点、または順番の変わった点が ${moved} 個あります`);
-    const states = shapeStates(before, old, limits, VERIFY_SEED_START);
+    const states = shapeStates(before, old, vrmNodes(before.json), limits, VERIFY_SEED_START);
     group.primitives.forEach((item, p) => {
       const source = old.indices[p], reduced = now.indices[p], mapped = Uint32Array.from(reduced, v => origin[v]);
       let degenerate = 0;
@@ -80,12 +76,16 @@ export function verify(beforeFile, afterFile, userLimits = {}) {
       const part = { name: item.label, material: item.material, trianglesBefore: source.length / 3, trianglesAfter: reduced.length / 3, degenerate, gaps };
       parts.push(part);
       if (moved) return;
-      const pairs = correspond(old.positions, source, mapped), results = states.map(state => ({ kind: state.kind, ...measure(state.positions, pairs) }));
-      const field = textureField(old, source), textureLimit = limits.maxTextureShiftMm / MILLIMETERS;
-      if (field) results.push({ kind: "texture", ...textureShift(old.positions, field, source, mapped, undefined, textureLimit, textureLimit * TEXTURE_REACH_PER_LIMIT) });
-      Object.assign(part, worstByKind(results));
-      for (const [key, label, limit, list] of [["restMm", "元の姿勢でのずれ", limits.maxErrorMm, problems], ["morphMm", "表情を付けた形でのずれ", limits.maxErrorMm, problems], ["textureMm", "絵のずれ", limits.maxTextureShiftMm, problems], ["posedMm", "骨を曲げた姿勢でのずれ", limits.maxPosedErrorMm, warnings]])
-        if (part[key] > limit + TOLERANCE_MM) list.push(`${item.label}: ${label}が ${part[key].toFixed(2)}mm で、上限の ${limit}mm を超えています`);
+      // 測り方（細かさ・相手を探す広さ）は、reduce の仕上げと同じにする。骨を曲げた姿勢だけは、reduce とは別の種で作っている。
+      const [still, ...moving] = states, toMm = still.toMm, textureLimit = limits.maxTextureShiftMm / toMm;
+      const compared = compareSurfaces(old.positions, source, mapped, { field: textureField(old, source), density: VERIFY_DENSITY, restLimit: still.limit, textureLimit, reach: partnerReach(still.limit, textureLimit) });
+      const results = [{ kind: "rest", toMm, ...compared.rest }, ...moving.map(state => ({ kind: state.kind, toMm: state.toMm, ...measure(state.positions, compared.pairs, state.limit, state.together) }))];
+      if (compared.texture) results.push({ kind: "texture", toMm, ...compared.texture });
+      const over = kind => results.some(result => result.kind === kind && result.offenders.size);
+      Object.assign(part, worstByKind(results), { flipped: flipped(old.positions, weldKeys(old.positions), source, mapped).count });
+      if (part.flipped) problems.push(`${item.label}: 裏返った三角が ${part.flipped} 個あります`);
+      for (const [kind, label, limit, list] of [["rest", "元の姿勢でのずれ", limits.maxErrorMm, problems], ["morph", "表情を付けた形でのずれ", limits.maxErrorMm, problems], ["texture", "絵のずれ", limits.maxTextureShiftMm, problems], ["posed", "骨を曲げた姿勢でのずれ", limits.maxPosedErrorMm, warnings]])
+        if (over(kind)) list.push(`${item.label}: ${label}が、上限の ${limit}mm を超えています（測った最大は ${part[kind + "Mm"].toFixed(2)}mm${kind === "texture" ? " 以上" : ""}）`);
     });
   });
   return { ok: problems.length === 0, problems, warnings, parts };

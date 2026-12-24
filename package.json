@@ -1,0 +1,38 @@
+{
+  "name": "vrm-slim",
+  "version": "0.1.0",
+  "description": "VRM / glTF のモデルの三角を、点を動かさずに減らす。骨・表情・ゆれもの・材質の設定はそのまま残す。",
+  "type": "module",
+  "bin": {
+    "vrm-slim": "bin/vrm-slim.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "compare",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "3.7.0",
+    "meshoptimizer": "1.3.0",
+    "three": "0.188.0"
+  },
+  "private": true,
+  "peerDependencies": {
+    "playwright": ">=1.40"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  }
+}

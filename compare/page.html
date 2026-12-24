@@ -1,0 +1,120 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>vrm-slim compare</title>
+<style>body{margin:0;background:#888}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/","@pixiv/three-vrm":"/node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"}}</script>
+<canvas id="sheet"></canvas>
+<script type="module">
+// 元のモデルと減らした後のモデルを、同じ姿勢・同じ表情・同じ向きで描き、左右に並べて差も出す。
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+
+const PANEL = { width: 560, height: 760 }, GAP = 8, LABEL_HEIGHT = 30;
+const BACKGROUND = 0x9aa0a8, FIELD_OF_VIEW = 24;
+// ゆれもの（髪など）を落ち着かせるために進めるこま数と、1 こまの秒数。
+const SETTLE_FRAMES = 40, FRAME_SECONDS = 1 / 60;
+// 差の絵で、画素の差（0〜255）をこの倍にして見やすくする。この値を超えた画素を「変わった画素」と数える。
+const DIFF_GAIN = 8, CHANGED_THRESHOLD = 16;
+const DEGREES = Math.PI / 180;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(PANEL.width, PANEL.height);
+const camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, PANEL.width / PANEL.height, 0.01, 100);
+const sheet = document.querySelector("#sheet"), pen = sheet.getContext("2d", { willReadFrequently: true });
+sheet.width = PANEL.width * 3 + GAP * 2; sheet.height = PANEL.height + LABEL_HEIGHT;
+
+async function load(url) {
+  const loader = new GLTFLoader();
+  loader.register(parser => new VRMLoaderPlugin(parser));
+  const gltf = await loader.loadAsync(url), vrm = gltf.userData.vrm ?? null, root = vrm ? vrm.scene : gltf.scene;
+  if (vrm) VRMUtils.rotateVRM0(vrm);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(BACKGROUND);
+  scene.add(root, new THREE.AmbientLight(0xffffff, 1.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 2);
+  sun.position.set(1, 2, 3);
+  scene.add(sun);
+  root.traverse(object => { object.frustumCulled = false; });
+  let triangles = 0;
+  root.traverse(object => { if (object.isMesh) triangles += (object.geometry.index?.count ?? object.geometry.attributes.position.count) / 3; });
+  return { vrm, root, scene, triangles };
+}
+
+// 人型の骨があるモデルで使う姿勢。骨の名前（VRM の決まった名前）と、回す角度（度、x・y・z）。
+const POSES = {
+  "そのまま": {},
+  "腕を下ろす": { leftUpperArm: [0, 0, -72], rightUpperArm: [0, 0, 72], leftLowerArm: [0, 0, -8], rightLowerArm: [0, 0, 8] },
+  "ばんざい": { leftUpperArm: [0, 0, 70], rightUpperArm: [0, 0, -70], spine: [-8, 0, 0] },
+  "ひじとひざを曲げる": { leftUpperArm: [0, 0, -40], rightUpperArm: [0, 0, 40], leftLowerArm: [0, -110, 0], rightLowerArm: [0, 110, 0], leftUpperLeg: [-70, 0, 0], rightUpperLeg: [-35, 0, 0], leftLowerLeg: [95, 0, 0], rightLowerLeg: [50, 0, 0] },
+  "ねじる": { spine: [10, 35, 0], chest: [0, 25, 8], neck: [-10, 20, 0], head: [-12, 30, 10], leftUpperArm: [20, 30, -60], rightUpperArm: [-20, 30, 60] },
+  "前にかがむ": { hips: [0, 0, 0], spine: [35, 0, 0], chest: [20, 0, 0], neck: [15, 0, 0], leftUpperArm: [0, 0, -75], rightUpperArm: [0, 0, 75], leftUpperLeg: [-30, 0, 8], rightUpperLeg: [-30, 0, -8] },
+  "手をにぎる": Object.fromEntries(["left", "right"].flatMap(side => [["UpperArm", [0, 0, side === "left" ? -55 : 55]], ...["Index", "Middle", "Ring", "Little"].flatMap(finger => ["Proximal", "Intermediate", "Distal"].map(part => [finger + part, [0, 0, side === "left" ? -75 : 75]])), ["ThumbMetacarpal", [0, side === "left" ? 30 : -30, 0]], ["ThumbProximal", [0, side === "left" ? 35 : -35, 0]]].map(([bone, turn]) => [side + bone, turn])))
+};
+
+function apply(model, poseName, expression) {
+  const { vrm } = model;
+  if (!vrm) return;
+  vrm.humanoid?.resetNormalizedPose();
+  for (const [bone, [x, y, z]] of Object.entries(POSES[poseName] ?? {})) vrm.humanoid?.getNormalizedBoneNode(bone)?.rotation.set(x * DEGREES, y * DEGREES, z * DEGREES);
+  if (vrm.expressionManager) { for (const item of vrm.expressionManager.expressions) vrm.expressionManager.setValue(item.expressionName, 0); if (expression) vrm.expressionManager.setValue(expression, 1); }
+  vrm.springBoneManager?.reset();
+  for (let i = 0; i < SETTLE_FRAMES; i++) vrm.update(FRAME_SECONDS);
+}
+
+// 向き: 正面から何度回るか、見下ろす角度、どこを見るか（全身・顔・上半身・左手・右手）。
+function aim(model, { turn = 0, tilt = 0, target = "全身" }) {
+  model.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model.root), center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  let height = size.y;
+  const bone = name => model.vrm?.humanoid?.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3());
+  const focus = { "顔": ["head", 0.36, 0.07], "上半身": ["chest", 0.9, 0.08], "左手": ["leftHand", 0.3, 0], "右手": ["rightHand", 0.3, 0], "足": ["hips", 1.0, -0.42] }[target];
+  const at = focus && bone(focus[0]);
+  if (at) { center.copy(at); center.y += focus[2]; height = focus[1]; }
+  const distance = height * 1.12 / 2 / Math.tan(FIELD_OF_VIEW * DEGREES / 2);
+  // VRM は正面が +Z（VRM 0.x は rotateVRM0 でそろえてある）。
+  camera.position.set(center.x + Math.sin(turn * DEGREES) * Math.cos(tilt * DEGREES) * distance, center.y + Math.sin(tilt * DEGREES) * distance, center.z + Math.cos(turn * DEGREES) * Math.cos(tilt * DEGREES) * distance);
+  camera.lookAt(center);
+}
+
+function wire(model, on) {
+  model.root.traverse(object => { if (object.isMesh) for (const material of [].concat(object.material)) material.wireframe = on; });
+}
+
+let models;
+window.ready = async (before, after) => {
+  models = [await load(before), await load(after)];
+  return {
+    triangles: models.map(model => model.triangles),
+    expressions: models[0].vrm?.expressionManager?.expressions.map(item => item.expressionName) ?? [],
+    humanoid: Boolean(models[0].vrm?.humanoid), poses: Object.keys(POSES)
+  };
+};
+
+// 1 枚撮る。返り値は PNG（data URL）と、前後の画素の差の数。
+window.shot = ({ title, pose = "そのまま", expression = null, view = {}, wireframe = false }) => {
+  const panels = models.map((model, i) => {
+    apply(model, pose, expression);
+    // 向きは元のモデルで決め、後のモデルにも同じ向きを使う。
+    if (i === 0) aim(model, view);
+    wire(model, wireframe);
+    renderer.render(model.scene, camera);
+    pen.drawImage(renderer.domElement, i * (PANEL.width + GAP), LABEL_HEIGHT);
+    return pen.getImageData(i * (PANEL.width + GAP), LABEL_HEIGHT, PANEL.width, PANEL.height);
+  });
+  const diff = pen.createImageData(PANEL.width, PANEL.height), [a, b] = panels.map(panel => panel.data);
+  let sum = 0, changed = 0, worst = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+    sum += d; worst = Math.max(worst, d); if (d > CHANGED_THRESHOLD) changed++;
+    diff.data[i] = diff.data[i + 1] = diff.data[i + 2] = 255 - Math.min(255, d * DIFF_GAIN); diff.data[i + 3] = 255;
+  }
+  pen.putImageData(diff, 2 * (PANEL.width + GAP), LABEL_HEIGHT);
+  pen.fillStyle = "#fff"; pen.fillRect(0, 0, sheet.width, LABEL_HEIGHT);
+  pen.fillStyle = "#111"; pen.font = "16px sans-serif"; pen.textBaseline = "middle";
+  const pixels = a.length / 4, stats = { mean: sum / pixels, changedPercent: changed / pixels * 100, worst };
+  [`前（三角 ${models[0].triangles}）  ${title}`, `後（三角 ${models[1].triangles}）`, `差（濃いほど大きい） 変わった画素 ${stats.changedPercent.toFixed(2)}%`].forEach((text, i) => pen.fillText(text, i * (PANEL.width + GAP) + 8, LABEL_HEIGHT / 2));
+  return { png: sheet.toDataURL("image/png"), ...stats };
+};
+</script>

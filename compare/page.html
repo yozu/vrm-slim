@@ -12,9 +12,9 @@ import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
 const PANEL = { width: 560, height: 760 }, GAP = 8, LABEL_HEIGHT = 30;
 const BACKGROUND = 0x9aa0a8, FIELD_OF_VIEW = 24;
-// ゆれもの（髪など）を落ち着かせるために進めるこま数と、1 こまの秒数。
+// スプリングボーン（髪など）を落ち着かせるために進めるこま数と、1 こまの秒数。
 const SETTLE_FRAMES = 40, FRAME_SECONDS = 1 / 60;
-// 差の絵で、画素の差（0〜255）をこの倍にして見やすくする。この値を超えた画素を「変わった画素」と数える。
+// 差の画像で、画素の差（0〜255）をこの倍にして見やすくする。この値を超えた画素を「変わった画素」と数える。
 const DIFF_GAIN = 8, CHANGED_THRESHOLD = 16;
 const DEGREES = Math.PI / 180;
 
@@ -42,7 +42,7 @@ async function load(url) {
   return { vrm, root, scene, triangles };
 }
 
-// 人型の骨があるモデルで使う姿勢。骨の名前（VRM の決まった名前）と、回す角度（度、x・y・z）。
+// 人型のボーンがあるモデルで使う姿勢。ボーンの名前（VRM の決まった名前）と、回す角度（度、x・y・z）。
 const POSES = {
   "そのまま": {},
   "腕を下ろす": { leftUpperArm: [0, 0, -72], rightUpperArm: [0, 0, 72], leftLowerArm: [0, 0, -8], rightLowerArm: [0, 0, 8] },
@@ -114,7 +114,7 @@ window.shot = ({ title, pose = "そのまま", expression = null, view = {}, wir
   pen.fillStyle = "#fff"; pen.fillRect(0, 0, sheet.width, LABEL_HEIGHT);
   pen.fillStyle = "#111"; pen.font = "16px sans-serif"; pen.textBaseline = "middle";
   const pixels = a.length / 4, stats = { mean: sum / pixels, changedPercent: changed / pixels * 100, worst };
-  [`前（三角 ${models[0].triangles}）  ${title}`, `後（三角 ${models[1].triangles}）`, `差（濃いほど大きい） 変わった画素 ${stats.changedPercent.toFixed(2)}%`].forEach((text, i) => pen.fillText(text, i * (PANEL.width + GAP) + 8, LABEL_HEIGHT / 2));
+  [`前（ポリゴン ${models[0].triangles}）  ${title}`, `後（ポリゴン ${models[1].triangles}）`, `差（濃いほど大きい） 変わった画素 ${stats.changedPercent.toFixed(2)}%`].forEach((text, i) => pen.fillText(text, i * (PANEL.width + GAP) + 8, LABEL_HEIGHT / 2));
   return { png: sheet.toDataURL("image/png"), ...stats };
 };
 </script>

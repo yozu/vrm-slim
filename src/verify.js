@@ -8,7 +8,7 @@ import { defaults } from "./reduce.js";
 // 減らすときに使った種（1 から）と重ならない種で、姿勢を作って測り直す。
 const VERIFY_SEED_START = 101;
 
-// 三角の並びと点のデータ以外（骨・材質・絵・VRM の設定など）が、元と 1 文字も変わっていないこと。
+// ポリゴンの並びと頂点のデータ以外（ボーン・マテリアル・テクスチャ・VRM の設定など）が、元と 1 文字も変わっていないこと。
 function sameSettings(before, after, problems) {
   const strip = json => { const { accessors, bufferViews, buffers, images, ...rest } = json; return JSON.stringify(rest); };
   if (strip(before.json) !== strip(after.json)) {
@@ -19,16 +19,16 @@ function sameSettings(before, after, problems) {
   (before.json.images ?? []).forEach((entry, i) => {
     const other = after.json.images?.[i], a = image(before, entry), b = other && image(after, other);
     const { bufferView: _a, ...restA } = entry, { bufferView: _b, ...restB } = other ?? {};
-    if (!other || JSON.stringify(restA) !== JSON.stringify(restB) || (Buffer.isBuffer(a) ? !Buffer.isBuffer(b) || !a.equals(b) : a !== b)) problems.push(`絵 ${i} が元と変わっています`);
+    if (!other || JSON.stringify(restA) !== JSON.stringify(restB) || (Buffer.isBuffer(a) ? !Buffer.isBuffer(b) || !a.equals(b) : a !== b)) problems.push(`テクスチャ ${i} が元と変わっています`);
   });
   if ((before.json.accessors ?? []).length !== (after.json.accessors ?? []).length) return problems.push("accessor の数が変わっています");
-  // メッシュの点と三角以外のデータ（骨の逆行列、アニメーションなど）は、中身が同じこと。
+  // メッシュの頂点とポリゴン以外のデータ（ボーンの逆行列、アニメーションなど）は、中身が同じこと。
   const mesh = new Set();
   for (const item of before.json.meshes ?? []) for (const primitive of item.primitives) { if (primitive.indices !== undefined) mesh.add(primitive.indices); Object.values(primitive.attributes ?? {}).forEach(index => mesh.add(index)); (primitive.targets ?? []).forEach(target => Object.values(target).forEach(index => mesh.add(index))); }
   before.json.accessors.forEach((_, index) => { if (!mesh.has(index) && !readElements(before, index).equals(readElements(after, index))) problems.push(`accessor ${index}（メッシュ以外のデータ）が変わっています`); });
 }
 
-// 点 1 つ分のデータ（位置・法線・UV・骨・重み・表情の形の全部）を、1 本のバイト列にまとめる。
+// 頂点 1 つ分のデータ（位置・法線・UV・ボーン・重み・表情の形の全部）を、1 本のバイト列にまとめる。
 function vertexRecords(glb, group) {
   const sources = [...Object.keys(group.attributes).sort().map(name => group.attributes[name]), ...group.targets.flatMap(target => Object.keys(target).sort().map(name => target[name]))]
     .map(index => ({ bytes: readElements(glb, index), size: accessorShape(glb.json.accessors[index]).elementBytes }));
@@ -37,7 +37,7 @@ function vertexRecords(glb, group) {
   return records;
 }
 
-// 片側にしか三角が無い辺（開いたふち）を、位置でまとめた点の番号の組で返す。
+// 片側にしかポリゴンが無い辺（開いたふち）を、位置でまとめた頂点の番号の組で返す。
 function openEdges(positions, indices) {
   const keys = weldKeys(positions), count = new Map();
   for (let t = 0; t < indices.length; t += 3) for (let k = 0; k < 3; k++) {
@@ -48,43 +48,43 @@ function openEdges(positions, indices) {
 }
 
 // limits は reduce に渡した設定と同じもの（ずれの上限と、姿勢の数・角度）。
-// 元の姿勢・表情・絵のずれが上限を超えていれば problems に、ここで新しく作った姿勢でのずれが超えていれば warnings に入れる。
+// 元の姿勢・表情・テクスチャのずれが上限を超えていれば problems に、ここで新しく作った姿勢でのずれが超えていれば warnings に入れる。
 export function verify(beforeFile, afterFile, userLimits = {}) {
   const limits = { ...defaults, ...userLimits };
   const before = parseGlb(beforeFile), after = parseGlb(afterFile), problems = [], warnings = [], parts = [];
   // vertexGroups は、複数の部品が共有する accessor を分ける（reduce と同じ決まりで）。設定を比べるのは、その後。
   const groupsBefore = vertexGroups(before).groups, groupsAfter = vertexGroups(after).groups;
   sameSettings(before, after, problems);
-  if (groupsBefore.length !== groupsAfter.length) problems.push("点の組の数が変わっています");
+  if (groupsBefore.length !== groupsAfter.length) problems.push("頂点の組の数が変わっています");
   else groupsBefore.forEach((group, g) => {
     const old = loadGroup(before, group), now = loadGroup(after, groupsAfter[g]);
-    // 残った点が、どれも元の点とまったく同じデータで、元の順のまま並んでいること。
+    // 残った頂点が、どれも元の頂点とまったく同じデータで、元の順のまま並んでいること。
     const oldRecords = vertexRecords(before, group), newRecords = vertexRecords(after, groupsAfter[g]), origin = new Int32Array(now.vertexCount);
     let cursor = 0, moved = 0;
     for (let v = 0; v < now.vertexCount; v++) { while (cursor < oldRecords.length && oldRecords[cursor] !== newRecords[v]) cursor++; if (cursor >= oldRecords.length) { moved++; origin[v] = 0; } else origin[v] = cursor++; }
-    if (moved) problems.push(`${group.primitives[0].label}: 元に無い点、または順番の変わった点が ${moved} 個あります`);
+    if (moved) problems.push(`${group.primitives[0].label}: 元に無い頂点、または順番の変わった頂点が ${moved} 個あります`);
     const states = shapeStates(before, old, vrmNodes(before.json), limits, VERIFY_SEED_START);
     group.primitives.forEach((item, p) => {
       const source = old.indices[p], reduced = now.indices[p], mapped = Uint32Array.from(reduced, v => origin[v]);
       let degenerate = 0;
       for (let t = 0; t < reduced.length; t += 3) if (reduced[t] === reduced[t + 1] || reduced[t + 1] === reduced[t + 2] || reduced[t] === reduced[t + 2]) degenerate++;
-      // 新しいすき間: 減らした後の開いたふちの辺で、元のふちの点ではない点を通るもの。
+      // 新しいすき間: 減らした後の開いたふちの辺で、元のふちの頂点ではない頂点を通るもの。
       const edgesBefore = openEdges(old.positions, source), borderPoints = new Set(edgesBefore.edges.flat());
       const edgesAfter = openEdges(old.positions, mapped), gaps = edgesAfter.edges.filter(([a, b]) => !borderPoints.has(a) || !borderPoints.has(b)).length;
-      if (degenerate) problems.push(`${item.label}: つぶれた三角が ${degenerate} 個あります`);
+      if (degenerate) problems.push(`${item.label}: つぶれたポリゴンが ${degenerate} 個あります`);
       if (gaps) problems.push(`${item.label}: 新しいすき間が ${gaps} 本あります`);
       const part = { name: item.label, material: item.material, trianglesBefore: source.length / 3, trianglesAfter: reduced.length / 3, degenerate, gaps };
       parts.push(part);
       if (moved) return;
-      // 測り方（細かさ・相手を探す広さ）は、reduce の仕上げと同じにする。骨を曲げた姿勢だけは、reduce とは別の種で作っている。
+      // 測り方（細かさ・相手を探す広さ）は、reduce の仕上げと同じにする。ボーンを曲げた姿勢だけは、reduce とは別の種で作っている。
       const [still, ...moving] = states, toMm = still.toMm, textureLimit = limits.maxTextureShiftMm / toMm;
       const compared = compareSurfaces(old.positions, source, mapped, { field: textureField(old, source), density: VERIFY_DENSITY, restLimit: still.limit, textureLimit, reach: partnerReach(still.limit, textureLimit) });
       const results = [{ kind: "rest", toMm, ...compared.rest }, ...moving.map(state => ({ kind: state.kind, toMm: state.toMm, ...measure(state.positions, compared.pairs, state.limit, state.together) }))];
       if (compared.texture) results.push({ kind: "texture", toMm, ...compared.texture });
       const over = kind => results.some(result => result.kind === kind && result.offenders.size);
       Object.assign(part, worstByKind(results), { flipped: flipped(old.positions, weldKeys(old.positions), source, mapped).count });
-      if (part.flipped) problems.push(`${item.label}: 裏返った三角が ${part.flipped} 個あります`);
-      for (const [kind, label, limit, list] of [["rest", "元の姿勢でのずれ", limits.maxErrorMm, problems], ["morph", "表情を付けた形でのずれ", limits.maxErrorMm, problems], ["texture", "絵のずれ", limits.maxTextureShiftMm, problems], ["posed", "骨を曲げた姿勢でのずれ", limits.maxPosedErrorMm, warnings]])
+      if (part.flipped) problems.push(`${item.label}: 裏返ったポリゴンが ${part.flipped} 個あります`);
+      for (const [kind, label, limit, list] of [["rest", "元の姿勢でのずれ", limits.maxErrorMm, problems], ["morph", "表情を付けた形でのずれ", limits.maxErrorMm, problems], ["texture", "テクスチャのずれ", limits.maxTextureShiftMm, problems], ["posed", "ボーンを曲げた姿勢でのずれ", limits.maxPosedErrorMm, warnings]])
         if (over(kind)) list.push(`${item.label}: ${label}が、上限の ${limit}mm を超えています（測った最大は ${part[kind + "Mm"].toFixed(2)}mm${kind === "texture" ? " 以上" : ""}）`);
     });
   });

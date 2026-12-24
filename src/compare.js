@@ -1,5 +1,5 @@
 // 元のモデルと減らした後のモデルを、ブラウザーで同じ姿勢・表情・向きで描いて比べる。
-// 絵を描くのに three と @pixiv/three-vrm、ブラウザーを動かすのに playwright を使う（どれも比べるときだけ要る）。
+// 画像を描くのに three と @pixiv/three-vrm、ブラウザーを動かすのに playwright を使う（どれも比べるときだけ要る）。
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 // 場所を決め打ちにせず、Node の探し方に任せる。
 function packageFolder(name) {
   let folder;
-  try { folder = path.dirname(require.resolve(name)); } catch { throw new Error(`絵を比べるには ${name} が要ります（npm install ${name}）`); }
+  try { folder = path.dirname(require.resolve(name)); } catch { throw new Error(`画像を比べるには ${name} が要ります（npm install ${name}）`); }
   for (;;) {
     const manifest = path.join(folder, "package.json");
     if (fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest, "utf8")).name === name) return folder;
@@ -25,7 +25,7 @@ function packageFolder(name) {
   }
 }
 
-// 絵を描くページと、ページが使う部品と、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
+// 画像を描くページと、ページが使う部品と、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
 function serve(models) {
   // アドレスの先頭 → 中身を返してよいフォルダ。
   const folders = { "/compare/": path.join(ROOT, "compare"), "/modules/three/": packageFolder("three"), "/modules/three-vrm/": packageFolder("@pixiv/three-vrm") };
@@ -55,7 +55,7 @@ function serve(models) {
   return new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-// 撮る絵の一覧。人型の骨や表情が無いモデルでは、向きだけを変えて撮る。
+// 撮る画像の一覧。人型のボーンや表情が無いモデルでは、向きだけを変えて撮る。
 function shots({ humanoid, expressions }) {
   const list = [];
   const add = (title, spec) => list.push({ title, file: String(list.length + 1).padStart(2, "0") + "_" + title.replace(/[^\p{L}\p{N}]+/gu, "_"), ...spec });
@@ -78,7 +78,7 @@ function shots({ humanoid, expressions }) {
 export async function compare(beforePath, afterPath, outDir) {
   let chromium;
   // require で探す（NODE_PATH に入れた playwright も見つかるように）。
-  try { ({ chromium } = require("playwright")); } catch { throw new Error("絵を比べるには playwright が要ります（npm install playwright）"); }
+  try { ({ chromium } = require("playwright")); } catch { throw new Error("画像を比べるには playwright が要ります（npm install playwright）"); }
   fs.mkdirSync(outDir, { recursive: true });
   const server = await serve({ "/before.vrm": path.resolve(beforePath), "/after.vrm": path.resolve(afterPath) }), origin = `http://127.0.0.1:${server.address().port}`;
   // Windows では、画面の無いブラウザーでも GPU で描けるように、描き方を指定する。ほかの OS はブラウザーに任せる。
@@ -95,7 +95,7 @@ export async function compare(beforePath, afterPath, outDir) {
       fs.writeFileSync(path.join(outDir, file + ".png"), Buffer.from(png.split(",")[1], "base64"));
       results.push({ title, file: file + ".png", ...stats });
     }
-    if (errors.length) throw new Error("絵を描くページでエラーが出ました: " + errors.join(" / "));
+    if (errors.length) throw new Error("画像を描くページでエラーが出ました: " + errors.join(" / "));
     const summary = { before: path.basename(beforePath), after: path.basename(afterPath), triangles: info.triangles, shots: results };
     fs.writeFileSync(path.join(outDir, "compare.json"), JSON.stringify(summary, null, 1));
     return summary;

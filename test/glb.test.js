@@ -37,8 +37,8 @@ test("データの後ろに別のかたまりがあるファイルは、扱え�
   assert.throws(() => parseGlb(Buffer.concat([buildGlb(grid(2, 1)), extraChunk])), /知らないかたまり/);
 });
 
-test("無い点を指す三角があるファイルは、エラーにする", () => {
+test("無い頂点を指すポリゴンがあるファイルは、エラーにする", () => {
   const mesh = grid(2, 1);
   mesh.indices[0] = 99;
-  assert.throws(() => inspect(buildGlb(mesh)), /無い点/);
+  assert.throws(() => inspect(buildGlb(mesh)), /無い頂点/);
 });

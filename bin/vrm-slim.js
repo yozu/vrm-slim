@@ -9,18 +9,18 @@ const USAGE = `使い方:
   vrm-slim inspect <入力.vrm>
   vrm-slim reduce  <入力.vrm> -o <出力.vrm> [設定]
   vrm-slim verify  <元.vrm> <減らした後.vrm> [ずれの上限]
-  vrm-slim compare <元.vrm> <減らした後.vrm> -o <絵を書き出すフォルダ>
+  vrm-slim compare <元.vrm> <減らした後.vrm> -o <画像を書き出すフォルダ>
 
 reduce の設定（かっこの中は既定の値）:
-  --ratio <0〜1>            残す三角の割合の目標 (${defaults.ratio})
+  --ratio <0〜1>            残すポリゴンの割合の目標 (${defaults.ratio})
   --max-error <mm>          立った姿勢での、元の面からのずれの上限 (${defaults.maxErrorMm})
-  --max-posed-error <mm>    骨を曲げた姿勢での、ずれの上限 (${defaults.maxPosedErrorMm})
-  --max-texture-shift <mm>  絵（テクスチャ）が面の上でずれる量の上限 (${defaults.maxTextureShiftMm})
-  --part <正規表現=割合>     名前か材質名が合う部品だけ、割合を変える（何回でも書ける）
-  --skip <正規表現>         名前か材質名が合う部品は触らない（何回でも書ける）
-  --lock-bones <正規表現>   名前が合う骨に付く点は固定する
-  --lock-morph              表情で動く点を固定する（既定は、表情を付けた形でもずれを測って守る）
-  --reduce-fingers          指の点も減らす対象にする（既定は固定）
+  --max-posed-error <mm>    ボーンを曲げた姿勢での、ずれの上限 (${defaults.maxPosedErrorMm})
+  --max-texture-shift <mm>  テクスチャが面の上でずれる量の上限 (${defaults.maxTextureShiftMm})
+  --part <正規表現=割合>     名前かマテリアル名が合う部品だけ、割合を変える（何回でも書ける）
+  --skip <正規表現>         名前かマテリアル名が合う部品は触らない（何回でも書ける）
+  --lock-bones <正規表現>   名前が合うボーンに付く頂点は固定する
+  --lock-morph              表情で動く頂点を固定する（既定は、表情を付けた形でもずれを測って守る）
+  --reduce-fingers          指の頂点も減らす対象にする（既定は固定）
   --force                   出力のファイルがすでにあっても上書きする
 元のファイルには書きこみません。
 verify は、<減らした後.vrm>.report.json があれば、そこに書かれた上限で確かめます（上限を書けば、そちらを使います）。`;
@@ -36,7 +36,7 @@ const millimeters = value => value === undefined ? "-" : value.toFixed(2);
 const row = cells => cells.map((cell, i) => i < 2 ? String(cell).padEnd(i ? 26 : 24) : String(cell).padStart(9)).join(" ");
 
 function printParts(parts) {
-  console.log(row(["部品", "材質", "三角(前)", "三角(後)", "立ちmm", "曲げmm", "表情mm", "絵mm"]));
+  console.log(row(["部品", "マテリアル", "ポリゴン(前)", "ポリゴン(後)", "立ちmm", "曲げmm", "表情mm", "テクスチャmm"]));
   for (const part of parts) console.log(row([part.name, part.material, part.trianglesBefore, part.trianglesAfter, millimeters(part.restMm), millimeters(part.posedMm), millimeters(part.morphMm), millimeters(part.textureMm)]));
 }
 
@@ -99,13 +99,13 @@ async function runReduce(input, values) {
     parts, skip: values.skip ?? null, lockBones: values["lock-bones"] ?? null, lockMorph: Boolean(values["lock-morph"]), lockFingers: !values["reduce-fingers"]
   };
   // 進み具合は、結果の表とまざらないように、標準エラーへ出す。
-  const onProgress = ({ part, triangles }) => console.error(`減らしています: ${part}（三角 ${triangles}）`);
+  const onProgress = ({ part, triangles }) => console.error(`減らしています: ${part}（ポリゴン ${triangles}）`);
   const { file, report } = await reduce(source, { ...options, onProgress });
   // 書き出す前に、別の道筋で確かめる。問題があれば書き出さない。
   console.error("確かめています");
   const checked = verify(source, file, options);
   printParts(checked.parts);
-  console.log(`三角 ${report.trianglesBefore} → ${report.trianglesAfter}（${(report.trianglesAfter / report.trianglesBefore * 100).toFixed(1)}%）  点 ${report.verticesBefore} → ${report.verticesAfter}  大きさ ${(report.bytesBefore / BYTES_PER_MEGABYTE).toFixed(1)}MB → ${(report.bytesAfter / BYTES_PER_MEGABYTE).toFixed(1)}MB`);
+  console.log(`ポリゴン ${report.trianglesBefore} → ${report.trianglesAfter}（${(report.trianglesAfter / report.trianglesBefore * 100).toFixed(1)}%）  頂点 ${report.verticesBefore} → ${report.verticesAfter}  大きさ ${(report.bytesBefore / BYTES_PER_MEGABYTE).toFixed(1)}MB → ${(report.bytesAfter / BYTES_PER_MEGABYTE).toFixed(1)}MB`);
   for (const warning of checked.warnings) console.log("注意: " + warning);
   if (!checked.ok) fail("確かめで問題が見つかったので、書き出しませんでした:\n- " + checked.problems.join("\n- "));
   fs.writeFileSync(values.output, file);
@@ -116,9 +116,9 @@ async function runReduce(input, values) {
 
 function runInspect(input) {
   const result = inspect(readModel(input));
-  console.log(row(["部品", "材質", "三角", "点", "表情で動く", "指", "ゆれもの", "骨2本以上"]));
+  console.log(row(["部品", "マテリアル", "ポリゴン", "頂点", "表情で動く", "指", "スプリングボーン", "ボーン2本以上"]));
   for (const part of result.parts) console.log(row([part.name, part.material, part.triangles, part.vertices, part.movedByMorph, part.onFingers, part.onSpringBones, part.onSeveralBones]));
-  console.log(`三角の合計 ${result.triangles}`);
+  console.log(`ポリゴンの合計 ${result.triangles}`);
   for (const item of result.skipped) console.log(`扱えない部品: ${item.name}（${item.reason}）`);
 }
 
@@ -131,7 +131,7 @@ function runVerify(input, second, values) {
 }
 
 async function runCompare(input, second, values) {
-  if (!values.output) fail("絵を書き出すフォルダを -o で指定してください");
+  if (!values.output) fail("画像を書き出すフォルダを -o で指定してください");
   for (const file of [input, second]) if (!fs.existsSync(file)) fail(`${file} がありません`);
   const { compare } = await import("../src/compare.js");
   const summary = await compare(input, second, values.output);

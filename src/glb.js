@@ -41,7 +41,7 @@ function checkLayout(json, bin) {
     if (accessor.bufferView !== undefined) {
       const stride = views[accessor.bufferView]?.byteStride ?? elementBytes;
       if (stride < elementBytes || !inside(accessor.bufferView, accessor.byteOffset, accessor.count ? (accessor.count - 1) * stride + elementBytes : 0)) throw new Error(`accessor ${index} がデータの外を指しています`);
-    // データを持たない accessor は中身が全部 0。点 1 つには必ず 1 バイト以上のデータがあるので、データより多い数は受け付けない。
+    // データを持たない accessor は中身が全部 0。頂点 1 つには必ず 1 バイト以上のデータがあるので、データより多い数は受け付けない。
     } else if (accessor.count > bin.length) throw new Error(`accessor ${index} の数（${accessor.count}）が、ファイルの大きさに合いません`);
     if (accessor.sparse !== undefined) {
       const { count, indices, values } = accessor.sparse ?? {}, indexInfo = COMPONENT_INFO[indices?.componentType];

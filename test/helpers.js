@@ -1,7 +1,7 @@
 // 試験で使う、小さな GLB を作る道具。
 import { packGlb, COMPONENT, TARGET_VERTICES, TARGET_INDICES } from "../src/glb.js";
 
-// 縦横 n ますの格子。height(x, z) が高さ、uv(s, t) が絵の上の場所（s, t は 0〜1）。
+// 縦横 n ますの格子。height(x, z) が高さ、uv(s, t) がテクスチャの上の場所（s, t は 0〜1）。
 export function grid(n, size, height = () => 0, uv = (s, t) => [s, t]) {
   const positions = [], uvs = [], indices = [];
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
@@ -16,7 +16,7 @@ export function grid(n, size, height = () => 0, uv = (s, t) => [s, t]) {
   return { positions: Float32Array.from(positions), uvs: Float32Array.from(uvs), indices: Uint32Array.from(indices) };
 }
 
-// Y 軸に沿った筒。下の半分は骨 0、上の半分は骨 1 に付き、真ん中でなめらかに混ざる。
+// Y 軸に沿った筒。下の半分はボーン 0、上の半分はボーン 1 に付き、真ん中でなめらかに混ざる。
 export function tube(rings, sides, radius, length) {
   const positions = [], uvs = [], joints = [], weights = [], indices = [];
   for (let r = 0; r <= rings; r++) for (let s = 0; s <= sides; s++) {
@@ -54,7 +54,7 @@ export function buildGlb(mesh, extra = {}) {
   if (mesh.morphs) primitive.targets = mesh.morphs.map(deltas => ({ POSITION: add(deltas, "VEC3", COMPONENT.FLOAT, TARGET_VERTICES, true) }));
   const json = { asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "body", mesh: 0 }], meshes: [{ name: "body", primitives: [primitive] }], materials: [{ name: "skin" }] };
   if (mesh.joints) {
-    // 骨 0 は原点、骨 1 はその子で、筒の真ん中の高さにある。
+    // ボーン 0 は原点、ボーン 1 はその子で、筒の真ん中の高さにある。
     const inverse = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -mesh.jointHeight, 0, 1]);
     json.nodes[0].skin = 0;
     json.nodes.push({ name: "lower", children: [2] }, { name: "upper", translation: [0, mesh.jointHeight, 0] });

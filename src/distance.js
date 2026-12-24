@@ -1,15 +1,15 @@
-// 2 つの面（同じ点の並びを使う、三角の並びだけがちがう面）のあいだの距離を測る。
-// 点から、相手の面のいちばん近い所までの距離を、格子で絞りこんで求める。
+// 2 つの面（同じ頂点の並びを使う、ポリゴンの並びだけがちがう面）のあいだの距離を測る。
+// 頂点から、相手の面のいちばん近い所までの距離を、格子で絞りこんで求める。
 
-// 格子のますの 1 辺は、三角の平均の大きさ（面積の平方根）のこの倍にする。細かすぎないよう、1 方向のますの数にも上限を置く。
-// 細長い三角ばかりでも 1 つの三角が多くのますにまたがらないよう、三角を囲む箱の長い辺の平均のこの割合より細かくはしない。
+// 格子のますの 1 辺は、ポリゴンの平均の大きさ（面積の平方根）のこの倍にする。細かすぎないよう、1 方向のますの数にも上限を置く。
+// 細長いポリゴンばかりでも 1 つのポリゴンが多くのますにまたがらないよう、ポリゴンを囲む箱の長い辺の平均のこの割合より細かくはしない。
 const CELL_PER_TRIANGLE_SIZE = 0.75, CELL_PER_BOX_SIDE = 0.25, MAX_CELLS_PER_AXIS = 512;
 
-// いちばん近い点を、三角の 3 つの角の重さ（足すと 1）で表したもの。closestSquared が呼ばれるたびに書きかえる。
+// いちばん近い頂点を、ポリゴンの 3 つの角の重さ（足すと 1）で表したもの。closestSquared が呼ばれるたびに書きかえる。
 const weights = [1, 0, 0];
 
 function closestSquared(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) {
-  // Ericson「Real-Time Collision Detection」5.1.5 の、三角形の上のいちばん近い点。
+  // Ericson「Real-Time Collision Detection」5.1.5 の、三角形の上のいちばん近い頂点。
   const abx = bx - ax, aby = by - ay, abz = bz - az, acx = cx - ax, acy = cy - ay, acz = cz - az;
   const apx = px - ax, apy = py - ay, apz = pz - az;
   const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
@@ -30,8 +30,8 @@ function closestSquared(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) {
   return dx * dx + dy * dy + dz * dz;
 }
 
-// 面を格子に入れ、点からの最短距離を返す関数を作る。返した関数の hit に、いちばん近い所（3 つの点の番号と重さ）が入る。
-// 返した関数の near は、点から reach より近いかもしれない三角を全部たどり、三角ごとに「いちばん近い所」を visit に渡す。
+// 面を格子に入れ、頂点からの最短距離を返す関数を作る。返した関数の hit に、いちばん近い所（3 つの頂点の番号と重さ）が入る。
+// 返した関数の near は、頂点から reach より近いかもしれないポリゴンを全部たどり、ポリゴンごとに「いちばん近い所」を visit に渡す。
 export function surface(positions, indices) {
   const triangles = indices.length / 3, min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (const v of indices) for (let c = 0; c < 3; c++) { const value = positions[v * 3 + c]; if (value < min[c]) min[c] = value; if (value > max[c]) max[c] = value; }
@@ -59,14 +59,14 @@ export function surface(positions, indices) {
     }
   }
   const maxRing = Math.max(...size), hit = { vertices: [0, 0, 0], weights: [1, 0, 0] };
-  // 1 つの三角は いくつものますに入っているので、1 回の問い合わせの中で同じ三角を 2 回計算しないように、印を付ける。
+  // 1 つのポリゴンは いくつものますに入っているので、1 回の問い合わせの中で同じポリゴンを 2 回計算しないように、印を付ける。
   const stamps = new Uint32Array(triangles);
   let stamp = 0;
   const fresh = () => { if (++stamp === 0xffffffff) { stamps.fill(0); stamp = 1; } };
   const query = (px, py, pz) => {
     if (!triangles) return Infinity;
     const cx = at(px, 0), cy = at(py, 1), cz = at(pz, 2);
-    // 点から、自分のますの壁までの近い方の距離。まだ見ていないますは、(ring - 1) ます分 + この距離より近くにはならない。
+    // 頂点から、自分のますの壁までの近い方の距離。まだ見ていないますは、(ring - 1) ます分 + この距離より近くにはならない。
     let margin = Infinity;
     for (const [value, c, index] of [[px, 0, cx], [py, 1, cy], [pz, 2, cz]]) { const inside = value - min[c] - index * cell; margin = Math.min(margin, Math.max(inside, 0), Math.max(cell - inside, 0)); }
     let best = Infinity;
@@ -110,17 +110,17 @@ export function surface(positions, indices) {
 }
 
 // 元の面と減らした面の「対応する所」の組を、元の姿勢で作る。
-// 行き: 元の面から無くなった三角の上の所と、消えた点 → 減らした面のいちばん近い所。
-// 帰り: 減らした面の新しい三角の上の所 → 元の面のいちばん近い所。
-// 1 組は、点の番号 6 つと重さ 6 つ（前の 3 つが測る所、後ろの 3 つが相手の面の上の所）。
+// 行き: 元の面から無くなったポリゴンの上の所と、消えた頂点 → 減らした面のいちばん近い所。
+// 帰り: 減らした面の新しいポリゴンの上の所 → 元の面のいちばん近い所。
+// 1 組は、頂点の番号 6 つと重さ 6 つ（前の 3 つが測る所、後ろの 3 つが相手の面の上の所）。
 const PAIR_SIZE = 6;
 
-// でき上がりを確かめるときの、ずれを測る所の細かさ（三角の 1 辺を何等分するか）。
+// でき上がりを確かめるときの、ずれを測る所の細かさ（ポリゴンの 1 辺を何等分するか）。
 export const VERIFY_DENSITY = 4;
-// 組の相手（同じ面の、同じ絵の所）を探す広さ。形のずれの上限と絵のずれの上限の、大きい方。
+// 組の相手（同じ面の、同じテクスチャの所）を探す広さ。形のずれの上限とテクスチャのずれの上限の、大きい方。
 export const partnerReach = (restLimit, textureLimit = 0) => Math.max(restLimit, textureLimit);
 
-// 三角の上の測る所を、重さ（足すと 1）の一覧で返す。density は 1 辺を何等分するか。角そのものは入れない。
+// ポリゴンの上の測る所を、重さ（足すと 1）の一覧で返す。density は 1 辺を何等分するか。角そのものは入れない。
 const sampleCache = new Map();
 function samples(density) {
   if (!sampleCache.has(density)) {
@@ -134,14 +134,14 @@ function samples(density) {
   return sampleCache.get(density);
 }
 
-// 三角を、点の番号のいちばん小さい角から始まる並びの文字にする（同じ三角なら同じ文字になる）。
+// ポリゴンを、頂点の番号のいちばん小さい角から始まる並びの文字にする（同じポリゴンなら同じ文字になる）。
 function triangleKey(a, b, c) {
   return a < b && a < c ? a + "," + b + "," + c : b < c ? b + "," + c + "," + a : c + "," + a + "," + b;
 }
 
 // 測る所を順にたどる。元の面の所は減らした面を相手に、減らした面の所は元の面を相手に、each を呼ぶ。
 // each の最後の引数は、測る所が元の面の上なら true（相手が元の面の上なら false）。
-// 両方の面にある三角は、どの姿勢でもずれが 0 なので、たどらない。
+// 両方の面にあるポリゴンは、どの姿勢でもずれが 0 なので、たどらない。
 function eachSample(pointCount, before, after, original, reduced, density, each) {
   const kept = new Uint8Array(pointCount), seen = new Uint8Array(pointCount), inBefore = new Set(), inAfter = new Set(), points = samples(density);
   for (let t = 0; t < before.length; t += 3) inBefore.add(triangleKey(before[t], before[t + 1], before[t + 2]));
@@ -162,17 +162,17 @@ const blend = (values, a, b, c, wa, wb, wc, axis) => wa * values[a * 3 + axis] +
 
 // 元の姿勢で、元の面と減らした面を比べる。返り値:
 // - rest: 形のずれ。測る所から、相手の面のいちばん近い所までの距離（m）の最大と、上限を超えた所。
-// - texture: 絵（テクスチャ）のずれ。field を渡したときだけ。下の「絵のずれ」を見る。
-// - pairs: 「対応する所」の組。骨を曲げた姿勢や表情を付けた形で、同じ所どうしの距離を測るのに使う（measure）。
+// - texture: テクスチャのずれ。field を渡したときだけ。下の「テクスチャのずれ」を見る。
+// - pairs: 「対応する所」の組。ボーンを曲げた姿勢や表情を付けた形で、同じ所どうしの距離を測るのに使う（measure）。
 //
-// 絵のずれ: 測る所ごとに、相手の面の上で「位置も近く、絵の上の場所（UV）も近い」所を探し、その 2 つの差の大きい方を、その所のずれとする。
-// 位置が近いだけの所（絵の切れ目の向こう側や、重なった別の面）は UV が大きくちがうので、相手に選ばれない。
-// field は点ごとの「UV × 面の上の長さへの倍率」（3 つ組、3 つ目は 0）。reach より近くに相手が無い所は、上限を超えた所として返し、ずれは reach として数える。
+// テクスチャのずれ: 測る所ごとに、相手の面の上で「位置も近く、テクスチャの上の場所（UV）も近い」所を探し、その 2 つの差の大きい方を、その所のずれとする。
+// 位置が近いだけの所（テクスチャの切れ目の向こう側や、重なった別の面）は UV が大きくちがうので、相手に選ばれない。
+// field は頂点ごとの「UV × 面の上の長さへの倍率」（3 つ組、3 つ目は 0）。reach より近くに相手が無い所は、上限を超えた所として返し、ずれは reach として数える。
 //
-// 組の相手には、絵のずれで選んだ所（同じ面の、同じ絵の所）を使う。重なった別の面を相手にすると、
-// 骨を曲げたときに離れてしまい、ずれていないのに「ずれた」と数えてしまうため。field が無いとき・見つからないときは、いちばん近い所を使う。
+// 組の相手には、テクスチャのずれで選んだ所（同じ面の、同じテクスチャの所）を使う。重なった別の面を相手にすると、
+// ボーンを曲げたときに離れてしまい、ずれていないのに「ずれた」と数えてしまうため。field が無いとき・見つからないときは、いちばん近い所を使う。
 //
-// どの offenders も、上限を超えた所の「元の面の側の点」。その点を残せば、その所の形は元に戻る。
+// どの offenders も、上限を超えた所の「元の面の側の頂点」。その頂点を残せば、その所の形は元に戻る。
 export function compareSurfaces(positions, before, after, { original = surface(positions, before), field = null, density = 2, restLimit = Infinity, textureLimit = Infinity, reach = textureLimit } = {}) {
   const vertices = [], weights = [], onOriginal = [], rest = { worst: 0, offenders: new Set() }, texture = field && { worst: 0, offenders: new Set() };
   const match = { vertices: [0, 0, 0], weights: [0, 0, 0] };
@@ -196,17 +196,17 @@ export function compareSurfaces(positions, before, after, { original = surface(p
       if (Math.min(best, reach) > texture.worst) texture.worst = Math.min(best, reach);
     }
     vertices.push(a, b, c, ...partner.vertices); weights.push(wa, wb, wc, ...partner.weights);
-    // 組の 6 つの点のうち、元の面の側の 3 つが始まる位置（0 か 3）。
+    // 組の 6 つの頂点のうち、元の面の側の 3 つが始まる位置（0 か 3）。
     onOriginal.push(fromOriginal ? 0 : 3);
   });
   return { rest, texture, pairs: { vertices: Uint32Array.from(vertices), weights: Float32Array.from(weights), onOriginal: Uint8Array.from(onOriginal) } };
 }
 
-// 対応する所どうしの距離（m）を、渡された姿勢の点の位置で測る。元の姿勢なら、面どうしの最短距離と同じ値になる。
-// 返り値は { worst: 最大, offenders: 上限を超えた組の、元の面の側の点 }。
-// 元の面の側の点を残せば、その所の形は元に戻る。
-// together（点ごとの番号）を渡すと、6 つの点が全部同じ番号（0 以上）の組は測らない。
-// 同じ番号の点は、この姿勢でひとかたまりのまま動いているので、組の距離が元の姿勢から変わらないため。
+// 対応する所どうしの距離（m）を、渡された姿勢の頂点の位置で測る。元の姿勢なら、面どうしの最短距離と同じ値になる。
+// 返り値は { worst: 最大, offenders: 上限を超えた組の、元の面の側の頂点 }。
+// 元の面の側の頂点を残せば、その所の形は元に戻る。
+// together（頂点ごとの番号）を渡すと、6 つの頂点が全部同じ番号（0 以上）の組は測らない。
+// 同じ番号の頂点は、この姿勢でひとかたまりのまま動いているので、組の距離が元の姿勢から変わらないため。
 export function measure(positions, pairs, limit = Infinity, together = null) {
   const { vertices, weights, onOriginal } = pairs, offenders = new Set();
   let worst = 0;
@@ -247,11 +247,11 @@ function normalOf(positions, a, b, c) {
   return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
 }
 
-// 減らした面の新しい三角のうち、裏返ったものを探す。
-// 元の面で、三角の 3 つの角のまわりにあった三角の向きを足し合わせ、それと逆を向いていれば裏返りとする
+// 減らした面の新しいポリゴンのうち、裏返ったものを探す。
+// 元の面で、ポリゴンの 3 つの角のまわりにあったポリゴンの向きを足し合わせ、それと逆を向いていれば裏返りとする
 // （近い面を探す方法だと、重なった別の面を相手にしてしまうので、つながりで調べる）。
-// keys は、同じ位置の点をまとめた番号（weldKeys）。面積が 0 の三角は向きが無いので数えない。
-// 返り値は { count: 裏返った三角の数, offenders: その三角の点 }。
+// keys は、同じ位置の頂点をまとめた番号（weldKeys）。面積が 0 のポリゴンは向きが無いので数えない。
+// 返り値は { count: 裏返ったポリゴンの数, offenders: そのポリゴンの頂点 }。
 export function flipped(positions, keys, before, after) {
   const inBefore = new Set(), around = new Float64Array(keys.length * 3), offenders = new Set();
   let count = 0;

@@ -1,7 +1,7 @@
 {
   "name": "vrm-slim",
   "version": "0.1.0",
-  "description": "VRM / glTF のモデルの三角を、点を動かさずに減らす。骨・表情・ゆれもの・材質の設定はそのまま残す。",
+  "description": "VRM / glTF のモデルのポリゴンを、頂点を動かさずに減らす。ボーン・表情・スプリングボーン・マテリアルの設定はそのまま残す。",
   "type": "module",
   "bin": {
     "vrm-slim": "bin/vrm-slim.js"

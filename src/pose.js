@@ -1,4 +1,4 @@
-// 骨を回した姿勢での、点の位置を計算する（リニア ブレンド スキニング）。
+// ボーンを回した姿勢での、頂点の位置を計算する（リニア ブレンド スキニング）。
 // 減らした後の形を「動かした状態」でも元と比べるために使う。
 import { readNumbers } from "./glb.js";
 
@@ -31,7 +31,7 @@ function rotationMatrix(quaternion) {
   return compose([0, 0, 0], quaternion, [1, 1, 1]);
 }
 
-// 骨（joints に入っている node）を 1 本ずつ、ばらばらな向きに minDegrees〜maxDegrees 回す回転の表を作る。
+// ボーン（joints に入っている node）を 1 本ずつ、ばらばらな向きに minDegrees〜maxDegrees 回す回転の表を作る。
 export function randomTurns(joints, seed, minDegrees, maxDegrees) {
   const next = random(seed), turns = new Map();
   for (const node of [...joints].sort((a, b) => a - b)) {
@@ -42,7 +42,7 @@ export function randomTurns(joints, seed, minDegrees, maxDegrees) {
   return turns;
 }
 
-// 1 本の骨だけを、その骨の x・y・z のどれかの軸のまわりに degrees 回す回転の表を作る。
+// 1 本のボーンだけを、そのボーンの x・y・z のどれかの軸のまわりに degrees 回す回転の表を作る。
 export function singleTurn(node, axis, degrees) {
   const half = degrees * Math.PI / 360, quaternion = [0, 0, 0, Math.cos(half)];
   quaternion[axis] = Math.sin(half);
@@ -77,7 +77,7 @@ export function scaleOf(matrix) {
   return Math.max(Math.hypot(matrix[0], matrix[1], matrix[2]), Math.hypot(matrix[4], matrix[5], matrix[6]), Math.hypot(matrix[8], matrix[9], matrix[10]));
 }
 
-// 姿勢（回転の表）ごとの、点の世界の中での位置（positions）と、ひとかたまりで動く点の番号（together）を返す関数を作る。スキンの無い組は、メッシュを持つ node の行列を掛ける。
+// 姿勢（回転の表）ごとの、頂点の世界の中での位置（positions）と、ひとかたまりで動く頂点の番号（together）を返す関数を作る。スキンの無い組は、メッシュを持つ node の行列を掛ける。
 // 返した関数の scale は、メッシュの中の長さが、世界の中で何倍になるか（元の姿勢での値）。
 export function poser(glb, group) {
   const { json } = glb, influences = group.influences, rest = worldMatrices(json);
@@ -97,12 +97,12 @@ export function poser(glb, group) {
   const { skin } = influences, joints = skin.joints;
   const inverse = skin.inverseBindMatrices === undefined ? null : readNumbers(glb, skin.inverseBindMatrices), slot = new Map(joints.map((node, i) => [node, i]));
   const skinningOf = world => joints.map((node, i) => inverse ? multiply(world[node], Array.from(inverse.subarray(i * MATRIX_SIZE, (i + 1) * MATRIX_SIZE))) : world[node]);
-  // 行列を、小数 6 けたで丸めた文字にする（同じ動きをする骨を見分けるため）。
+  // 行列を、小数 6 けたで丸めた文字にする（同じ動きをするボーンを見分けるため）。
   const MATRIX_DIGITS = 6;
   const pose = turns => {
     const skinning = skinningOf(turns ? worldMatrices(json, turns) : rest);
     const out = new Float32Array(group.positions.length);
-    // 骨ごとの「動きの番号」。行列が同じ骨は同じ番号。点の番号は、付いている骨が全部同じ番号ならその番号、ちがえば -1。
+    // ボーンごとの「動きの番号」。行列が同じボーンは同じ番号。頂点の番号は、付いているボーンが全部同じ番号ならその番号、ちがえば -1。
     const ids = new Map(), motion = skinning.map(matrix => { const key = matrix.map(value => value.toFixed(MATRIX_DIGITS)).join(","); if (!ids.has(key)) ids.set(key, ids.size); return ids.get(key); });
     const together = new Int32Array(group.vertexCount).fill(-1);
     for (let v = 0; v < group.vertexCount; v++) {
@@ -119,12 +119,12 @@ export function poser(glb, group) {
         same = same === -2 || same === motion[index] ? motion[index] : -1;
       }
       if (same >= 0) together[v] = same;
-      // 重みの無い点は動かさない。合計が 1 でないデータは、合計で割ってそろえる。
+      // 重みの無い頂点は動かさない。合計が 1 でないデータは、合計で割ってそろえる。
       if (total > 0) { out[v * 3] = x / total; out[v * 3 + 1] = y / total; out[v * 3 + 2] = z / total; } else { out[v * 3] = px; out[v * 3 + 1] = py; out[v * 3 + 2] = pz; }
     }
     return { positions: out, together };
   };
-  // 点がいちばん多く付いている骨の行列で、倍率を代表させる。
+  // 頂点がいちばん多く付いているボーンの行列で、倍率を代表させる。
   const used = new Map();
   for (const node of influences.nodes) if (node >= 0) used.set(node, (used.get(node) ?? 0) + 1);
   const main = [...used].sort((a, b) => b[1] - a[1])[0];

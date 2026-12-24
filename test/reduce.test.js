@@ -29,16 +29,16 @@ test("曲がった面では、元の面からのずれが上限を超えない�
   assert.ok(loose.report.trianglesAfter < tight.report.trianglesAfter);
 });
 
-test("骨で曲がる筒は、曲げた姿勢でのずれも上限に収まる", async () => {
+test("ボーンで曲がる筒は、曲げた姿勢でのずれも上限に収まる", async () => {
   const source = buildGlb(tube(40, 24, 0.05, 1)), limits = { ratio: 0.1, maxErrorMm: 0.3, maxPosedErrorMm: 0.6 };
   const { file, report } = await reduce(source, limits), checked = verify(source, file, limits);
   assert.deepEqual(checked.problems, []);
   assert.ok(report.parts[0].posedMm <= limits.maxPosedErrorMm + 1e-3);
   assert.ok(report.trianglesAfter < report.trianglesBefore);
-  // 曲げた姿勢を気にしないで減らすと、三角はもっと減るが、曲げたときのずれが上限を超える（＝曲げた姿勢を測って守っている）。
+  // 曲げた姿勢を気にしないで減らすと、ポリゴンはもっと減るが、曲げたときのずれが上限を超える（＝曲げた姿勢を測って守っている）。
   const careless = await reduce(source, { ...limits, maxPosedErrorMm: 1000 });
   assert.ok(careless.report.trianglesAfter < report.trianglesAfter);
-  assert.match(verify(source, careless.file, limits).warnings.join("\n"), /骨を曲げた姿勢でのずれ/);
+  assert.match(verify(source, careless.file, limits).warnings.join("\n"), /ボーンを曲げた姿勢でのずれ/);
 });
 
 test("表情で出っぱる所は、表情を付けた形でのずれが上限に収まるように残る", async () => {
@@ -47,12 +47,12 @@ test("表情で出っぱる所は、表情を付けた形でのずれが上限�
   const source = buildGlb({ ...mesh, morphs: [bump] }), { file, report } = await reduce(source, { ratio: 0.05 }), checked = verify(source, file);
   assert.deepEqual(checked.problems, []);
   assert.ok(report.parts[0].morphMm <= 0.5 + 1e-3);
-  // 表情の無い同じ面より、三角が多く残る。
+  // 表情の無い同じ面より、ポリゴンが多く残る。
   const plain = await reduce(buildGlb(mesh), { ratio: 0.05 });
   assert.ok(report.trianglesAfter > plain.report.trianglesAfter);
 });
 
-test("絵がゆがんで貼ってある面は、絵のずれが上限に収まるように残る", async () => {
+test("テクスチャがゆがんで貼ってある面は、テクスチャのずれが上限に収まるように残る", async () => {
   const warped = grid(30, 1, () => 0, (s, t) => [s + Math.sin(t * 20) * 0.02, t]), source = buildGlb(warped);
   const { file, report } = await reduce(source, { ratio: 0.05 }), checked = verify(source, file);
   assert.deepEqual(checked.problems, []);
@@ -61,7 +61,7 @@ test("絵がゆがんで貼ってある面は、絵のずれが上限に収ま�
   assert.ok(report.trianglesAfter > plain.report.trianglesAfter);
 });
 
-test("メッシュの点と三角のほかは、何も変わらない", async () => {
+test("メッシュの頂点とポリゴンのほかは、何も変わらない", async () => {
   const extra = { extensionsUsed: ["VRMC_vrm"], extensions: { VRMC_vrm: { specVersion: "1.0", meta: { name: "試験" }, humanoid: { humanBones: {} } } }, extras: { memo: "そのまま" } };
   const source = buildGlb(tube(20, 12, 0.05, 1), extra), { file } = await reduce(source, { ratio: 0.3 });
   const before = parseGlb(source), after = parseGlb(file);
@@ -75,7 +75,7 @@ test("減らした後のファイルをいじると、確かめで見つかる",
   const glb = parseGlb(file), position = glb.json.accessors[glb.json.meshes[0].primitives[0].attributes.POSITION], start = glb.json.bufferViews[position.bufferView].byteOffset ?? 0;
   const moved = Buffer.from(file), binStart = file.length - glb.bin.length;
   moved.writeFloatLE(moved.readFloatLE(binStart + start + 4) + 0.5, binStart + start + 4);
-  assert.match(verify(source, moved).problems.join("\n"), /元に無い点/);
+  assert.match(verify(source, moved).problems.join("\n"), /元に無い頂点/);
   const renamed = Buffer.from(file), marker = Buffer.from('"name":"skin"');
   renamed.write('"name":"skim"', renamed.indexOf(marker));
   assert.match(verify(source, renamed).problems.join("\n"), /設定が元と変わっています/);
@@ -95,17 +95,17 @@ test("上限より大きくずれたファイルは、確かめで見つかる",
   assert.match(verify(source, file, { maxErrorMm: 0.5, maxTextureShiftMm: 10 }).problems.join("\n"), /元の姿勢でのずれ/);
 });
 
-test("裏返った三角があるファイルは、確かめで見つかる", async () => {
+test("裏返ったポリゴンがあるファイルは、確かめで見つかる", async () => {
   const source = buildGlb(grid(20, 1)), { file } = await reduce(source, { ratio: 0.25 });
   const glb = parseGlb(file), accessor = glb.json.accessors[glb.json.meshes[0].primitives[0].indices], bytes = accessor.componentType === 5125 ? 4 : 2;
-  // 最初の三角の、2 つ目と 3 つ目の点を入れかえる。
+  // 最初のポリゴンの、2 つ目と 3 つ目の頂点を入れかえる。
   const start = file.length - glb.bin.length + (glb.json.bufferViews[accessor.bufferView].byteOffset ?? 0) + (accessor.byteOffset ?? 0), flippedFile = Buffer.from(file);
   file.copy(flippedFile, start + bytes, start + bytes * 2, start + bytes * 3);
   file.copy(flippedFile, start + bytes * 2, start + bytes, start + bytes * 2);
-  assert.match(verify(source, flippedFile).problems.join("\n"), /裏返った三角/);
+  assert.match(verify(source, flippedFile).problems.join("\n"), /裏返ったポリゴン/);
 });
 
-// 同じ形を横にずらした 2 つ目の部品を足す。Blender の書き出しと同じく、三角の並びと UV の accessor は 1 つ目と共有する。
+// 同じ形を横にずらした 2 つ目の部品を足す。Blender の書き出しと同じく、ポリゴンの並びと UV の accessor は 1 つ目と共有する。
 function withTwin(file, shift, twin = {}) {
   const { json, bin } = parseGlb(file), first = json.meshes[0].primitives[0], source = json.accessors[first.attributes.POSITION];
   const positions = Float32Array.from(readNumbers({ json, bin }, first.attributes.POSITION), (value, i) => i % 3 === 0 ? value + shift : value), bytes = Buffer.from(positions.buffer);

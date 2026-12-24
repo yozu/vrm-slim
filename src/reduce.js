@@ -1,5 +1,5 @@
-// 三角を減らす本体。点の位置・法線・UV・骨の重み・表情の形は 1 つも書きかえず、
-// 「どの点を結んで三角にするか」だけを作り直し、使われなくなった点を取り除く。
+// ポリゴンを減らす本体。頂点の位置・法線・UV・ボーンの重み・表情の形は 1 つも書きかえず、
+// 「どの頂点を結んでポリゴンにするか」だけを作り直し、使われなくなった頂点を取り除く。
 import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { parseGlb, packGlb, readElements, pickElements, indexBytes, accessorShape, rebuild, TARGET_VERTICES, TARGET_INDICES } from "./glb.js";
 import { vertexGroups, loadGroup, vrmNodes, weldKeys, triangleCount } from "./model.js";
@@ -7,42 +7,42 @@ import { surface, compareSurfaces, measure, flipped, partnerReach, VERIFY_DENSIT
 import { shapeStates, textureField, worstByKind } from "./states.js";
 
 const MILLIMETERS = 1000, POSITION_STRIDE = 3, LOCK = 1;
-// meshoptimizer に渡せる属性は 32 個まで。法線 3 と UV 2 を引いた残りを骨の重みに使う。
+// meshoptimizer に渡せる属性は 32 個まで。法線 3 と UV 2 を引いた残りをボーンの重みに使う。
 const MAX_ATTRIBUTES = 32, NORMAL_COMPONENTS = 3, UV_COMPONENTS = 2;
 
 export const defaults = {
-  // 残す三角の割合（部品ごと）。誤差の上限に先に当たれば、そこで止まる。
+  // 残すポリゴンの割合（部品ごと）。誤差の上限に先に当たれば、そこで止まる。
   ratio: 0.5,
   // 立った姿勢での、元の面からのずれの上限（mm）。見た目を守る一番の設定。
   maxErrorMm: 0.5,
-  // 骨を曲げた姿勢での、元の面からのずれの上限（mm）。
+  // ボーンを曲げた姿勢での、元の面からのずれの上限（mm）。
   maxPosedErrorMm: 1.5,
-  // 絵（テクスチャ）が面の上でずれる量の上限（mm）。
+  // テクスチャが面の上でずれる量の上限（mm）。
   maxTextureShiftMm: 1,
-  // ずれを測る姿勢の数と、骨 1 本を回す角度の幅（度）。姿勢は種から決まり、毎回同じになる。
+  // ずれを測る姿勢の数と、ボーン 1 本を回す角度の幅（度）。姿勢は種から決まり、毎回同じになる。
   poses: 12,
   poseDegrees: [20, 60],
-  // 人型の骨（VRM の腕・脚・首・背骨など）を 1 本ずつ曲げて測るときの角度。0 なら測らない。
+  // 人型のボーン（VRM の腕・脚・首・背ボーンなど）を 1 本ずつ曲げて測るときの角度。0 なら測らない。
   bendDegrees: 110,
   // 部品を 1 つ始めるたびに呼ぶ関数（進み具合を出すため）。
   onProgress: null,
   // 「測って、ずれた所を固定して、減らし直す」をくり返す回数の上限。
   rounds: 24,
-  // 属性のちがいを、位置のずれ（m）に換算するときの重さ。大きいほど、その属性が変わる所（影の境目・絵の境目・関節）を残す。
+  // 属性のちがいを、位置のずれ（m）に換算するときの重さ。大きいほど、その属性が変わる所（影の境目・テクスチャの境目・関節）を残す。
   attributeWeights: { normal: 0.002, uv: 0.01, bone: 0.01 },
-  // 表情で動く点を固定する。固定しなくても、表情を 1 つずつ付けた形でずれを測り、上限を守る。
+  // 表情で動く頂点を固定する。固定しなくても、表情を 1 つずつ付けた形でずれを測り、上限を守る。
   lockMorph: false,
-  // 指の骨に付く点を固定する。
+  // 指のボーンに付く頂点を固定する。
   lockFingers: true,
-  // 名前がこの正規表現に合う骨に付く点を固定する。
+  // 名前がこの正規表現に合うボーンに付く頂点を固定する。
   lockBones: null,
-  // 名前（メッシュ名か材質名）がこの正規表現に合う部品は触らない。
+  // 名前（メッシュ名かマテリアル名）がこの正規表現に合う部品は触らない。
   skip: null,
   // 部品ごとの割合。[[正規表現, 割合], ...]。先に合った物を使う。
   parts: []
 };
 
-// ほかの部品と同じ位置にある点（部品どうしの境目）を見つける。別々に減らしてもすき間が出ないよう固定する。
+// ほかの部品と同じ位置にある頂点（部品どうしの境目）を見つける。別々に減らしてもすき間が出ないよう固定する。
 function sharedBorders(loaded) {
   const owners = new Map();
   loaded.forEach((group, g) => {
@@ -56,7 +56,7 @@ function sharedBorders(loaded) {
   });
 }
 
-// 法線・UV・骨の重み（重みの合計が大きい骨から順）を、点ごとの 1 行にまとめる。
+// 法線・UV・ボーンの重み（重みの合計が大きいボーンから順）を、頂点ごとの 1 行にまとめる。
 function attributeTable(group, { normal: NORMAL_WEIGHT, uv: UV_WEIGHT, bone: BONE_WEIGHT }) {
   const columns = [], weights = [];
   if (group.normals) { for (let c = 0; c < NORMAL_COMPONENTS; c++) columns.push(v => group.normals[v * NORMAL_COMPONENTS + c]); weights.push(...new Array(NORMAL_COMPONENTS).fill(NORMAL_WEIGHT)); }
@@ -92,7 +92,7 @@ function lockedVertices(group, border, options, json) {
   return { locks, counts };
 }
 
-// 同じ位置に重なった点（UV や法線の切れ目）も 1 つの点として、点ごとの「辺でつながった点」の表を作る。
+// 同じ位置に重なった頂点（UV や法線の切れ目）も 1 つの頂点として、頂点ごとの「辺でつながった頂点」の表を作る。
 function neighbours(positions, source) {
   const keys = weldKeys(positions), members = new Map(), linked = new Map();
   for (const v of new Set(source)) { const list = members.get(keys[v]); if (list) list.push(v); else members.set(keys[v], [v]); }
@@ -101,10 +101,10 @@ function neighbours(positions, source) {
   return { keys, twins: v => members.get(keys[v]), around: v => [...linked.get(keys[v]) ?? []].flatMap(key => members.get(key)) };
 }
 
-// ずれを測る所の細かさ（三角の 1 辺を何等分するか）。まず粗く測って固定する点を決め、収まったら細かく測って仕上げる。
+// ずれを測る所の細かさ（ポリゴンの 1 辺を何等分するか）。まず粗く測って固定する頂点を決め、収まったら細かく測って仕上げる。
 // 細かい方は、でき上がりの確かめ（verify）と同じ細かさ。
 const COARSE_DENSITY = 3;
-// 骨を曲げた姿勢の上限には、この余裕を掛けて守る。確かめのときに別の姿勢で測っても、上限に収まりやすくするため。
+// ボーンを曲げた姿勢の上限には、この余裕を掛けて守る。確かめのときに別の姿勢で測っても、上限に収まりやすくするため。
 const POSED_MARGIN = 0.8;
 
 // 1 回減らした結果を測り、上限を超えた所を返す。
@@ -113,9 +113,9 @@ function examine(source, indices, group, mesh, original, states, texture, densit
   const compared = compareSurfaces(group.positions, source, indices, { original, field: texture?.field, density, restLimit: still.limit, textureLimit: texture?.limit, reach: partnerReach(still.limit, texture?.limit) });
   const results = [{ kind: "rest", toMm: still.toMm, ...compared.rest }, ...moving.map(state => ({ kind: state.kind, toMm: state.toMm, ...measure(state.positions, compared.pairs, state.limit, state.together) }))];
   if (texture) results.push({ kind: "texture", toMm: texture.toMm, ...compared.texture });
-  // 超えた所の「元の面の側の点」。これを残せば、その所の形は元に戻る。
+  // 超えた所の「元の面の側の頂点」。これを残せば、その所の形は元に戻る。
   const restore = new Set(results.flatMap(result => [...result.offenders]));
-  // 裏返った三角の点は、もう残っている点なので、そのまわりの点を残して形を戻す。
+  // 裏返ったポリゴンの頂点は、もう残っている頂点なので、そのまわりの頂点を残して形を戻す。
   const surround = flipped(group.positions, mesh.keys, source, indices).offenders;
   return { results, restore, surround };
 }
@@ -123,17 +123,17 @@ function examine(source, indices, group, mesh, original, states, texture, densit
 // 目標までを何段かに分けるときの、1 段で残す割合。
 const STEP_RATIO = 0.75;
 
-// 元の数から目標の数までの、段ごとの目標（三角の数 × 3）。
+// 元の数から目標の数までの、段ごとの目標（ポリゴンの数 × 3）。
 function ladder(sourceLength, target) {
   const steps = [];
   for (let length = sourceLength * STEP_RATIO; length > target; length *= STEP_RATIO) steps.push(Math.floor(length / 3) * 3);
   return [...steps, target];
 }
 
-// 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、その所の元の点を固定して減らし直す。
+// 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、その所の元の頂点を固定して減らし直す。
 // これを、どの姿勢でも上限に収まるまでくり返す。収まらなければ、その部品は減らさない。
-// いきなり目標まで減らすと、あちこちが大きくずれて、要らない点まで固定してしまう。
-// そこで、少しだけ減らす段から始めて、固定した点を引きついだまま、段ごとに目標へ近づける。
+// いきなり目標まで減らすと、あちこちが大きくずれて、要らない頂点まで固定してしまう。
+// そこで、少しだけ減らす段から始めて、固定した頂点を引きついだまま、段ごとに目標へ近づける。
 function simplifyWithinLimits(source, group, attributes, baseLocks, target, states, texture, rounds) {
   const original = surface(group.positions, source), mesh = neighbours(group.positions, source);
   const table = attributes ?? { table: new Float32Array(group.vertexCount), stride: 1, weights: [0] };
@@ -150,7 +150,7 @@ function simplifyWithinLimits(source, group, attributes, baseLocks, target, stat
       // 粗い測り方で収まったら、細かい測り方に切りかえて測り直す。
       if (!restore.size && !surround.size && density !== VERIFY_DENSITY) ({ results, restore, surround } = examine(source, indices, group, mesh, original, states, texture, density = VERIFY_DENSITY));
       if (!restore.size && !surround.size) { reached = { indices, measured: worstByKind(results), rounds: used }; break; }
-      // 固定する点を足す。足す点が無ければ（もう全部固定してあるのに超えているなら）、そのまわりの点まで広げる。
+      // 固定する頂点を足す。足す頂点が無ければ（もう全部固定してあるのに超えているなら）、そのまわりの頂点まで広げる。
       let added = 0;
       const lock = v => { for (const twin of mesh.twins(v)) if (!locks[twin]) { locks[twin] = LOCK; added++; } };
       for (const v of restore) lock(v);
@@ -207,7 +207,7 @@ export async function reduce(file, userOptions = {}) {
       });
       return result.indices;
     });
-    // 組の中で 1 回でも使われる点だけを、元の順のまま残す。
+    // 組の中で 1 回でも使われる頂点だけを、元の順のまま残す。
     const used = new Uint8Array(group.vertexCount);
     for (const indices of results) for (const v of indices) used[v] = 1;
     const kept = [], newIndex = new Int32Array(group.vertexCount).fill(-1);
@@ -215,7 +215,7 @@ export async function reduce(file, userOptions = {}) {
     remaps.push({ position: group.position, kept, vertexCountBefore: group.vertexCount, locked: counts });
     const vertexAccessors = new Set([...Object.values(group.attributes), ...group.targets.flatMap(target => Object.values(target))]);
     for (const index of vertexAccessors) {
-      if (rewrites.has(index)) throw new Error(`accessor ${index} を、別の点の並びでも使っています`);
+      if (rewrites.has(index)) throw new Error(`accessor ${index} を、別の頂点の並びでも使っています`);
       rewrites.set(index, { bytes: pickElements(readElements(glb, index), accessorShape(glb.json.accessors[index]).elementBytes, kept), count: kept.length, target: TARGET_VERTICES });
     }
     group.primitives.forEach((item, p) => {

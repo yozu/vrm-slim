@@ -101,9 +101,6 @@ function neighbours(positions, source) {
   return { keys, twins: v => members.get(keys[v]), around: v => [...linked.get(keys[v]) ?? []].flatMap(key => members.get(key)) };
 }
 
-// meshoptimizer に渡す誤差の上限を、ずれの上限の何倍にするか。順に試し、三角がいちばん少ない結果を取る。
-// meshoptimizer の誤差は見積もりで、実際のずれと合わないことがある（開いたふちや、骨を曲げた姿勢）。だから下で実際に測る。
-const ERROR_SCALES = [1, 2];
 // ずれを測る所の細かさ（三角の 1 辺を何等分するか）。まず粗く測って固定する点を決め、収まったら細かく測って仕上げる。
 // 細かい方は、でき上がりの確かめ（verify）と同じ細かさ。
 const COARSE_DENSITY = 3;
@@ -123,22 +120,36 @@ function examine(source, indices, group, mesh, original, states, texture, densit
   return { results, restore, surround };
 }
 
+// 目標までを何段かに分けるときの、1 段で残す割合。
+const STEP_RATIO = 0.75;
+
+// 元の数から目標の数までの、段ごとの目標（三角の数 × 3）。
+function ladder(sourceLength, target) {
+  const steps = [];
+  for (let length = sourceLength * STEP_RATIO; length > target; length *= STEP_RATIO) steps.push(Math.floor(length / 3) * 3);
+  return [...steps, target];
+}
+
 // 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、その所の元の点を固定して減らし直す。
 // これを、どの姿勢でも上限に収まるまでくり返す。収まらなければ、その部品は減らさない。
+// いきなり目標まで減らすと、あちこちが大きくずれて、要らない点まで固定してしまう。
+// そこで、少しだけ減らす段から始めて、固定した点を引きついだまま、段ごとに目標へ近づける。
 function simplifyWithinLimits(source, group, attributes, baseLocks, target, states, texture, rounds) {
   const original = surface(group.positions, source), mesh = neighbours(group.positions, source);
   const table = attributes ?? { table: new Float32Array(group.vertexCount), stride: 1, weights: [0] };
-  let best = { indices: source, measured: worstByKind([]), rounds: 0 };
-  for (const scale of ERROR_SCALES) {
-    const locks = Uint8Array.from(baseLocks);
-    let density = COARSE_DENSITY;
+  // meshoptimizer に渡す誤差の上限は、形のずれの上限と同じ値。この誤差は見積もりで、実際のずれと合わないことがあるので、下で実際に測る。
+  const locks = Uint8Array.from(baseLocks);
+  let best = { indices: source, measured: worstByKind([]), rounds: 0 }, used = 0;
+  for (const stepTarget of ladder(source.length, target)) {
+    let reached = null, density = COARSE_DENSITY;
     for (let round = 1; round <= rounds; round++) {
-      const [indices] = MeshoptSimplifier.simplifyWithAttributes(source, group.positions, POSITION_STRIDE, table.table, table.stride, table.weights, locks, target, states[0].limit * scale, ["ErrorAbsolute"]);
+      const [indices] = MeshoptSimplifier.simplifyWithAttributes(source, group.positions, POSITION_STRIDE, table.table, table.stride, table.weights, locks, stepTarget, states[0].limit, ["ErrorAbsolute"]);
+      used++;
       if (indices.length >= best.indices.length) break;
       let { results, restore, surround } = examine(source, indices, group, mesh, original, states, texture, density);
       // 粗い測り方で収まったら、細かい測り方に切りかえて測り直す。
       if (!restore.size && !surround.size && density !== VERIFY_DENSITY) ({ results, restore, surround } = examine(source, indices, group, mesh, original, states, texture, density = VERIFY_DENSITY));
-      if (!restore.size && !surround.size) { best = { indices, measured: worstByKind(results), rounds: round }; break; }
+      if (!restore.size && !surround.size) { reached = { indices, measured: worstByKind(results), rounds: used }; break; }
       // 固定する点を足す。足す点が無ければ（もう全部固定してあるのに超えているなら）、そのまわりの点まで広げる。
       let added = 0;
       const lock = v => { for (const twin of mesh.twins(v)) if (!locks[twin]) { locks[twin] = LOCK; added++; } };
@@ -147,7 +158,11 @@ function simplifyWithinLimits(source, group, attributes, baseLocks, target, stat
       if (!added) for (const v of restore) for (const near of mesh.around(v)) lock(near);
       if (!added) break;
     }
-    if (best.indices.length <= target) break;
+    // この段で前より減らせなければ、先の段でも減らせない。
+    if (!reached) break;
+    best = reached;
+    // 段の目標に届かなかったなら、もう減らせる所が残っていない。
+    if (reached.indices.length > stepTarget) break;
   }
   return best;
 }

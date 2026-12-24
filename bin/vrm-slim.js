@@ -7,23 +7,24 @@ import { reduce, verify, inspect, defaults } from "../src/index.js";
 
 const USAGE = `使い方:
   vrm-slim inspect <入力.vrm>
-  vrm-slim reduce  <入力.vrm> -o <出力.vrm> [設定]
-  vrm-slim verify  <元.vrm> <減らした後.vrm> [ずれの上限]
-  vrm-slim compare <元.vrm> <減らした後.vrm> -o <画像を書き出すフォルダ>
+  vrm-slim reduce  <入力.vrm> -o <出力.vrm> [オプション]
+  vrm-slim verify  <元.vrm> <削減後.vrm> [許容値のオプション]
+  vrm-slim compare <元.vrm> <削減後.vrm> -o <出力フォルダ>
 
-reduce の設定（かっこの中は既定の値）:
+reduce のオプション（かっこ内は既定値）:
   --ratio <0〜1>            残すポリゴンの割合の目標 (${defaults.ratio})
-  --max-error <mm>          立った姿勢での、元の面からのずれの上限 (${defaults.maxErrorMm})
-  --max-posed-error <mm>    ボーンを曲げた姿勢での、ずれの上限 (${defaults.maxPosedErrorMm})
-  --max-texture-shift <mm>  テクスチャが面の上でずれる量の上限 (${defaults.maxTextureShiftMm})
-  --part <正規表現=割合>     名前かマテリアル名が合うプリミティブだけ、割合を変える（何回でも書ける）
-  --skip <正規表現>         名前かマテリアル名が合うプリミティブは触らない（何回でも書ける）
-  --lock-bones <正規表現>   名前が合うボーンに付く頂点は固定する
-  --lock-morph              表情で動く頂点を固定する（既定は、表情を付けた形でもずれを測って守る）
-  --reduce-fingers          指の頂点も減らす対象にする（既定は固定）
-  --force                   出力のファイルがすでにあっても上書きする
-元のファイルには書きこみません。
-verify は、<減らした後.vrm>.report.json があれば、そこに書かれた上限で確かめます（上限を書けば、そちらを使います）。`;
+  --max-error <mm>          レストポーズとブレンドシェイプでの、形状のずれの許容値 (${defaults.maxErrorMm})
+  --max-posed-error <mm>    ポーズを付けた状態での、形状のずれの許容値 (${defaults.maxPosedErrorMm})
+  --max-texture-shift <mm>  テクスチャのずれの許容値 (${defaults.maxTextureShiftMm})
+  --part <正規表現=割合>     メッシュ名かマテリアル名が一致するプリミティブだけ、割合を変える（複数指定可）
+  --skip <正規表現>         メッシュ名かマテリアル名が一致するプリミティブを対象から外す（複数指定可）
+  --lock-bones <正規表現>   名前が一致するボーンにウェイトがある頂点をロックする
+  --lock-morph              ブレンドシェイプで動く頂点をすべてロックする
+  --reduce-fingers          指の頂点も削減の対象にする（既定ではロック）
+  --force                   出力先のファイルが既にあっても上書きする
+元のファイルは変更しません。
+verify は、<削減後.vrm>.report.json があれば、そこに書かれた許容値で検証します（オプションを指定すれば、そちらを優先します）。
+`;
 
 // 使う人に見せるエラー。文だけを出して終わる（プログラムの中の場所は出さない）。
 class UserError extends Error {}
@@ -36,7 +37,7 @@ const millimeters = value => value === undefined ? "-" : value.toFixed(2);
 const row = cells => cells.map((cell, i) => i < 2 ? String(cell).padEnd(i ? 26 : 24) : String(cell).padStart(9)).join(" ");
 
 function printParts(parts) {
-  console.log(row(["プリミティブ", "マテリアル", "ポリゴン(前)", "ポリゴン(後)", "立ちmm", "曲げmm", "表情mm", "テクスチャmm"]));
+  console.log(row(["プリミティブ", "マテリアル", "ポリゴン(前)", "ポリゴン(後)", "レストmm", "ポーズmm", "シェイプmm", "テクスチャmm"]));
   for (const part of parts) console.log(row([part.name, part.material, part.trianglesBefore, part.trianglesAfter, millimeters(part.restMm), millimeters(part.posedMm), millimeters(part.morphMm), millimeters(part.textureMm)]));
 }
 
@@ -99,15 +100,15 @@ async function runReduce(input, values) {
     parts, skip: values.skip ?? null, lockBones: values["lock-bones"] ?? null, lockMorph: Boolean(values["lock-morph"]), lockFingers: !values["reduce-fingers"]
   };
   // 進み具合は、結果の表とまざらないように、標準エラーへ出す。
-  const onProgress = ({ part, triangles }) => console.error(`減らしています: ${part}（ポリゴン ${triangles}）`);
+  const onProgress = ({ part, triangles }) => console.error(`削減中: ${part}（ポリゴン ${triangles}）`);
   const { file, report } = await reduce(source, { ...options, onProgress });
   // 書き出す前に、別の道筋で確かめる。問題があれば書き出さない。
-  console.error("確かめています");
+  console.error("検証中");
   const checked = verify(source, file, options);
   printParts(checked.parts);
   console.log(`ポリゴン ${report.trianglesBefore} → ${report.trianglesAfter}（${(report.trianglesAfter / report.trianglesBefore * 100).toFixed(1)}%）  頂点 ${report.verticesBefore} → ${report.verticesAfter}  大きさ ${(report.bytesBefore / BYTES_PER_MEGABYTE).toFixed(1)}MB → ${(report.bytesAfter / BYTES_PER_MEGABYTE).toFixed(1)}MB`);
   for (const warning of checked.warnings) console.log("注意: " + warning);
-  if (!checked.ok) fail("確かめで問題が見つかったので、書き出しませんでした:\n- " + checked.problems.join("\n- "));
+  if (!checked.ok) fail("検証で問題が見つかったため、書き出しませんでした:\n- " + checked.problems.join("\n- "));
   fs.writeFileSync(values.output, file);
   // 報告には、ファイルの名前だけを書く（フォルダの名前は、人に渡したときに余計な情報になるため）。
   fs.writeFileSync(reportFile, JSON.stringify({ input: path.basename(input), output: path.basename(values.output), ...report, verify: checked }, null, 1));
@@ -116,7 +117,7 @@ async function runReduce(input, values) {
 
 function runInspect(input) {
   const result = inspect(readModel(input));
-  console.log(row(["プリミティブ", "マテリアル", "ポリゴン", "頂点", "表情で動く", "指", "スプリングボーン", "ボーン2本以上"]));
+  console.log(row(["プリミティブ", "マテリアル", "ポリゴン", "頂点", "シェイプで動く", "指", "スプリングボーン", "ボーン2本以上"]));
   for (const part of result.parts) console.log(row([part.name, part.material, part.triangles, part.vertices, part.movedByMorph, part.onFingers, part.onSpringBones, part.onSeveralBones]));
   console.log(`ポリゴンの合計 ${result.triangles}`);
   for (const item of result.skipped) console.log(`扱えないプリミティブ: ${item.name}（${item.reason}）`);

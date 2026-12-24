@@ -106,6 +106,6 @@ test("進み具合は標準エラーに出し、結果の表とまぜない", t 
   const dir = workFolder(t), input = path.join(dir, "in.glb");
   fs.writeFileSync(input, buildGlb(grid(20, 1)));
   const result = run("reduce", input, "-o", path.join(dir, "out.glb"), "--ratio", "0.25");
-  assert.match(result.stderr, /減らしています: body\[0\]/);
-  assert.doesNotMatch(result.stdout, /減らしています/);
+  assert.match(result.stderr, /削減中: body\[0\]/);
+  assert.doesNotMatch(result.stdout, /削減中/);
 });

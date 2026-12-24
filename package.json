@@ -1,7 +1,7 @@
 {
   "name": "vrm-slim",
   "version": "0.1.0",
-  "description": "VRM / glTF のモデルのポリゴンを、頂点を動かさずに減らす。ボーン・表情・スプリングボーン・マテリアルの設定はそのまま残す。",
+  "description": "完成した VRM / glTF のポリゴン数を、頂点を動かさずに落とす。ブレンドシェイプ・ウェイト・スプリングボーン・マテリアルは変更しない。",
   "type": "module",
   "bin": {
     "vrm-slim": "bin/vrm-slim.js"

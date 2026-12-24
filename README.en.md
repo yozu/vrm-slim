@@ -15,7 +15,7 @@ Version 0.1, experimental. It has been tried on four anime-style humanoid VRM 1.
 
 ## When it fits, and when it does not
 
-It fits when you want to make a finished VRM a little lighter with no visible change (the four test models lost 10–30% of their triangles), keep every VRM setting, check the result with numbers, and run it from a script or CI.
+It fits when you want to make a finished VRM a little lighter with little visible change (the four test models lost 11–28% of their triangles; file size shrank only 2–10% because textures dominate; rendering speed was not measured), keep every VRM setting, check the result with numbers, and run it from a script or CI.
 
 It does not fit when you need to halve the triangle count or meet a mobile or VRChat performance rank. Because no vertex is moved, large reductions are out of reach. Rebuilding the mesh in Blender or Unity suits that better. The tool also does not merge materials or meshes, resize textures, or remove bones.
 
@@ -24,7 +24,7 @@ It does not fit when you need to halve the triangle count or meet a mobile or VR
 | Measured | Meaning | Option (default) |
 | --- | --- | --- |
 | Rest pose | Distance between the original and reduced surfaces, both directions | `--max-error` (0.5 mm) |
-| Bent poses | Same points compared in 12 random poses, plus each humanoid bone turned 110° on each axis | `--max-posed-error` (1.5 mm) |
+| Bent poses | Same points compared in 12 random poses, plus each humanoid bone turned 110° on each axis. The final check uses different poses and only warns, so this limit can be slightly exceeded (1.55 mm against 1.5 mm on one test model) | `--max-posed-error` (1.5 mm) |
 | Expressions | Each morph target at full weight | same as `--max-error` |
 | Texture | How far the image slid across the surface | `--max-texture-shift` (1 mm) |
 
@@ -39,13 +39,15 @@ Target `--ratio 0.3`, models of 80–100k triangles, about 1.5 m tall.
 | 0.5 / 1.5 / 1 mm (default) | 72–89% | 0.4–0.5% | 1–2 min |
 | 1 / 2.5 / 2 mm | 56–82% | 1.1–1.6% | 2–5 min |
 
-With the default limits the before and after renders could not be told apart side by side. At 1 mm, small changes appear around the eyes at 3× zoom.
+With the default limits the author could not tell the before and after renders apart side by side. This is one person's judgement on four models built the same way. At 1 mm, small changes appear around the eyes at 3× zoom.
 
 ## Install and use
 
-Node.js 20 or later.
+Run on Node.js 22 (written for 20 or later, not tried on 20). Not on npm yet.
 
 ```
+git clone https://github.com/yozu/vrm-slim.git
+cd vrm-slim
 npm install
 node bin/vrm-slim.js inspect model.vrm
 node bin/vrm-slim.js reduce  model.vrm -o model.slim.vrm --ratio 0.3

@@ -52,7 +52,7 @@ function openEdges(positions, indices) {
 export function verify(beforeFile, afterFile, userLimits = {}) {
   const limits = { ...defaults, ...userLimits };
   const before = parseGlb(beforeFile), after = parseGlb(afterFile), problems = [], warnings = [], parts = [];
-  // vertexGroups は、複数の部品が共有する accessor を分ける（reduce と同じ決まりで）。設定を比べるのは、その後。
+  // vertexGroups は、複数のプリミティブが共有する accessor を分ける（reduce と同じ決まりで）。設定を比べるのは、その後。
   const groupsBefore = vertexGroups(before).groups, groupsAfter = vertexGroups(after).groups;
   sameSettings(before, after, problems);
   if (groupsBefore.length !== groupsAfter.length) problems.push("頂点の組の数が変わっています");

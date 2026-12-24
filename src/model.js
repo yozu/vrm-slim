@@ -55,7 +55,7 @@ function skinOfMesh(json, meshIndex) {
 }
 
 // 同じ accessor を、別の頂点の並びを持つ primitive が使っていたら、accessor を写して付けかえる（中身は同じデータを指したまま）。
-// Blender の書き出しは、中身が同じ accessor を 1 つにまとめるので、形が同じ部品（左右の対、複製）でこうなる。
+// Blender の書き出しは、中身が同じ accessor を 1 つにまとめるので、形が同じプリミティブ（左右の対、複製）でこうなる。
 // 分けておかないと、片方の頂点を減らしたときに、もう片方のデータまで変わってしまう。
 // index は、primitive ごとに別の accessor にする。json はこの場で書きかわる（何度呼んでも同じ結果）。
 export function separateSharedAccessors(json) {

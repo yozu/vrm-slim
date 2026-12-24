@@ -11,7 +11,7 @@ const MILLIMETERS = 1000, POSITION_STRIDE = 3, LOCK = 1;
 const MAX_ATTRIBUTES = 32, NORMAL_COMPONENTS = 3, UV_COMPONENTS = 2;
 
 export const defaults = {
-  // 残すポリゴンの割合（部品ごと）。誤差の上限に先に当たれば、そこで止まる。
+  // 残すポリゴンの割合（プリミティブごと）。誤差の上限に先に当たれば、そこで止まる。
   ratio: 0.5,
   // 立った姿勢での、元の面からのずれの上限（mm）。見た目を守る一番の設定。
   maxErrorMm: 0.5,
@@ -24,7 +24,7 @@ export const defaults = {
   poseDegrees: [20, 60],
   // 人型のボーン（VRM の腕・脚・首・背ボーンなど）を 1 本ずつ曲げて測るときの角度。0 なら測らない。
   bendDegrees: 110,
-  // 部品を 1 つ始めるたびに呼ぶ関数（進み具合を出すため）。
+  // プリミティブを 1 つ始めるたびに呼ぶ関数（進み具合を出すため）。
   onProgress: null,
   // 「測って、ずれた所を固定して、減らし直す」をくり返す回数の上限。
   rounds: 24,
@@ -36,13 +36,13 @@ export const defaults = {
   lockFingers: true,
   // 名前がこの正規表現に合うボーンに付く頂点を固定する。
   lockBones: null,
-  // 名前（メッシュ名かマテリアル名）がこの正規表現に合う部品は触らない。
+  // 名前（メッシュ名かマテリアル名）がこの正規表現に合うプリミティブは触らない。
   skip: null,
-  // 部品ごとの割合。[[正規表現, 割合], ...]。先に合った物を使う。
+  // プリミティブごとの割合。[[正規表現, 割合], ...]。先に合った物を使う。
   parts: []
 };
 
-// ほかの部品と同じ位置にある頂点（部品どうしの境目）を見つける。別々に減らしてもすき間が出ないよう固定する。
+// ほかのプリミティブと同じ位置にある頂点（プリミティブどうしの境目）を見つける。別々に減らしてもすき間が出ないよう固定する。
 function sharedBorders(loaded) {
   const owners = new Map();
   loaded.forEach((group, g) => {
@@ -131,7 +131,7 @@ function ladder(sourceLength, target) {
 }
 
 // 目標の数まで減らし、元の形からのずれを全部の姿勢で測る。上限を超えた所は、その所の元の頂点を固定して減らし直す。
-// これを、どの姿勢でも上限に収まるまでくり返す。収まらなければ、その部品は減らさない。
+// これを、どの姿勢でも上限に収まるまでくり返す。収まらなければ、そのプリミティブは減らさない。
 // いきなり目標まで減らすと、あちこちが大きくずれて、要らない頂点まで固定してしまう。
 // そこで、少しだけ減らす段から始めて、固定した頂点を引きついだまま、段ごとに目標へ近づける。
 function simplifyWithinLimits(source, group, attributes, baseLocks, target, states, texture, rounds) {
@@ -172,7 +172,7 @@ function toPattern(text) {
   try { return new RegExp(text, "i"); } catch { throw new Error("正規表現の書き方が正しくありません: " + text); }
 }
 
-// 部品ごとの「残す割合」を返す関数を作る。skip に合う部品は 1（触らない）。
+// プリミティブごとの「残す割合」を返す関数を作る。skip に合うプリミティブは 1（触らない）。
 function ratioChooser(options) {
   const skips = [options.skip ?? []].flat().map(toPattern), parts = options.parts.map(([text, ratio]) => [toPattern(text), ratio]);
   return item => {

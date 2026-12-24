@@ -228,7 +228,7 @@ export function measure(positions, pairs, limit = Infinity, together = null) {
   return { worst, offenders };
 }
 
-// UV の 1 が、面の上で何 m に当たるか（部品全体の平均）。面の面積と UV の面積の比から出す。
+// UV の 1 が、面の上で何 m に当たるか（プリミティブ全体の平均）。面の面積と UV の面積の比から出す。
 export function textureScale(positions, uvs, indices) {
   let area = 0, uvArea = 0;
   for (let t = 0; t < indices.length; t += 3) {

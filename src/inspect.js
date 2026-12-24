@@ -1,4 +1,4 @@
-// モデルの部品ごとの数を出す。どこを減らせそうかを、減らす前に見るため。
+// モデルのプリミティブごとの数を出す。どこを減らせそうかを、減らす前に見るため。
 import { parseGlb } from "./glb.js";
 import { vertexGroups, loadGroup, vrmNodes } from "./model.js";
 

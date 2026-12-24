@@ -16,8 +16,8 @@ reduce の設定（かっこの中は既定の値）:
   --max-error <mm>          立った姿勢での、元の面からのずれの上限 (${defaults.maxErrorMm})
   --max-posed-error <mm>    ボーンを曲げた姿勢での、ずれの上限 (${defaults.maxPosedErrorMm})
   --max-texture-shift <mm>  テクスチャが面の上でずれる量の上限 (${defaults.maxTextureShiftMm})
-  --part <正規表現=割合>     名前かマテリアル名が合う部品だけ、割合を変える（何回でも書ける）
-  --skip <正規表現>         名前かマテリアル名が合う部品は触らない（何回でも書ける）
+  --part <正規表現=割合>     名前かマテリアル名が合うプリミティブだけ、割合を変える（何回でも書ける）
+  --skip <正規表現>         名前かマテリアル名が合うプリミティブは触らない（何回でも書ける）
   --lock-bones <正規表現>   名前が合うボーンに付く頂点は固定する
   --lock-morph              表情で動く頂点を固定する（既定は、表情を付けた形でもずれを測って守る）
   --reduce-fingers          指の頂点も減らす対象にする（既定は固定）
@@ -36,7 +36,7 @@ const millimeters = value => value === undefined ? "-" : value.toFixed(2);
 const row = cells => cells.map((cell, i) => i < 2 ? String(cell).padEnd(i ? 26 : 24) : String(cell).padStart(9)).join(" ");
 
 function printParts(parts) {
-  console.log(row(["部品", "マテリアル", "ポリゴン(前)", "ポリゴン(後)", "立ちmm", "曲げmm", "表情mm", "テクスチャmm"]));
+  console.log(row(["プリミティブ", "マテリアル", "ポリゴン(前)", "ポリゴン(後)", "立ちmm", "曲げmm", "表情mm", "テクスチャmm"]));
   for (const part of parts) console.log(row([part.name, part.material, part.trianglesBefore, part.trianglesAfter, millimeters(part.restMm), millimeters(part.posedMm), millimeters(part.morphMm), millimeters(part.textureMm)]));
 }
 
@@ -116,10 +116,10 @@ async function runReduce(input, values) {
 
 function runInspect(input) {
   const result = inspect(readModel(input));
-  console.log(row(["部品", "マテリアル", "ポリゴン", "頂点", "表情で動く", "指", "スプリングボーン", "ボーン2本以上"]));
+  console.log(row(["プリミティブ", "マテリアル", "ポリゴン", "頂点", "表情で動く", "指", "スプリングボーン", "ボーン2本以上"]));
   for (const part of result.parts) console.log(row([part.name, part.material, part.triangles, part.vertices, part.movedByMorph, part.onFingers, part.onSpringBones, part.onSeveralBones]));
   console.log(`ポリゴンの合計 ${result.triangles}`);
-  for (const item of result.skipped) console.log(`扱えない部品: ${item.name}（${item.reason}）`);
+  for (const item of result.skipped) console.log(`扱えないプリミティブ: ${item.name}（${item.reason}）`);
 }
 
 function runVerify(input, second, values) {

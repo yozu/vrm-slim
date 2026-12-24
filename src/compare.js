@@ -11,7 +11,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 const VIEWPORT = { width: 1720, height: 800 };
 const require = createRequire(import.meta.url);
 
-// 部品（npm のパッケージ）が入っているフォルダを探す。この道具がほかのプロジェクトの node_modules に入っていても見つかるように、
+// プリミティブ（npm のパッケージ）が入っているフォルダを探す。この道具がほかのプロジェクトの node_modules に入っていても見つかるように、
 // 場所を決め打ちにせず、Node の探し方に任せる。
 function packageFolder(name) {
   let folder;
@@ -25,7 +25,7 @@ function packageFolder(name) {
   }
 }
 
-// 画像を描くページと、ページが使う部品と、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
+// 画像を描くページと、ページが使うプリミティブと、比べる 2 つのモデルだけを返す小さなサーバー。自分の PC の中からしか開けない。
 function serve(models) {
   // アドレスの先頭 → 中身を返してよいフォルダ。
   const folders = { "/compare/": path.join(ROOT, "compare"), "/modules/three/": packageFolder("three"), "/modules/three-vrm/": packageFolder("@pixiv/three-vrm") };

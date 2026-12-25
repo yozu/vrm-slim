@@ -85,6 +85,8 @@ test("設定の値がおかしいときは、エラーにする", async () => {
   const source = buildGlb(grid(4, 1));
   await assert.rejects(reduce(source, { ratio: 0 }), /割合/);
   await assert.rejects(reduce(source, { maxErrorMm: 0 }), /上限/);
+  // verify も、ずれの上限が 0 以下なら、確かめを始めずにエラーにする。
+  for (const key of ["maxErrorMm", "maxPosedErrorMm", "maxTextureShiftMm"]) for (const value of [0, -1]) assert.throws(() => verify(source, source, { [key]: value }), /上限/, `${key}=${value}`);
 });
 
 const BUMPS = (x, z) => Math.sin(x * 8) * Math.sin(z * 8) * 0.05;

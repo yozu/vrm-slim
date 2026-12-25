@@ -183,10 +183,15 @@ function ratioChooser(options) {
   };
 }
 
+// ずれの上限が、どれも 0 より大きい数であることを確かめる。減らすときも、確かめるときも、始める前に使う。
+export function checkLimits(options) {
+  if (!(options.maxErrorMm > 0 && options.maxPosedErrorMm > 0 && options.maxTextureShiftMm > 0)) throw new Error("ずれの上限は 0 より大きい数にしてください");
+}
+
 // file: GLB / VRM のバイト列。返り値: { file: 減らした後のバイト列, report }。
 export async function reduce(file, userOptions = {}) {
   const options = { ...defaults, ...userOptions };
-  if (!(options.maxErrorMm > 0 && options.maxPosedErrorMm > 0 && options.maxTextureShiftMm > 0)) throw new Error("ずれの上限は 0 より大きい数にしてください");
+  checkLimits(options);
   for (const ratio of [options.ratio, ...options.parts.map(part => part[1])]) if (!(ratio > 0 && ratio <= 1)) throw new Error("残す割合は 0 より大きく 1 以下にしてください");
   const ratioFor = ratioChooser(options);
   await MeshoptSimplifier.ready;

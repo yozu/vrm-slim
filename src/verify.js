@@ -3,7 +3,7 @@ import { parseGlb, readElements, readNumbers, accessorShape } from "./glb.js";
 import { vertexGroups, loadGroup, weldKeys, vrmNodes } from "./model.js";
 import { compareSurfaces, measure, flipped, partnerReach, VERIFY_DENSITY } from "./distance.js";
 import { shapeStates, textureField, worstByKind } from "./states.js";
-import { defaults } from "./reduce.js";
+import { defaults, checkLimits } from "./reduce.js";
 
 // 減らすときに使った種（1 から）と重ならない種で、姿勢を作って測り直す。
 const VERIFY_SEED_START = 101;
@@ -51,6 +51,7 @@ function openEdges(positions, indices) {
 // 元の姿勢・表情・テクスチャのずれが上限を超えていれば problems に、ここで新しく作った姿勢でのずれが超えていれば warnings に入れる。
 export function verify(beforeFile, afterFile, userLimits = {}) {
   const limits = { ...defaults, ...userLimits };
+  checkLimits(limits);
   const before = parseGlb(beforeFile), after = parseGlb(afterFile), problems = [], warnings = [], parts = [];
   // vertexGroups は、複数のプリミティブが共有する accessor を分ける（reduce と同じ決まりで）。設定を比べるのは、その後。
   const groupsBefore = vertexGroups(before).groups, groupsAfter = vertexGroups(after).groups;

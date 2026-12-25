@@ -88,6 +88,18 @@ test("verify は、減らしたときの上限を報告から読む。上限を�
   assert.match(strict.stderr, /元の姿勢でのずれ/);
 });
 
+test("verify は、ずれの上限が 0 以下なら、確かめずに失敗で終わる", t => {
+  const dir = workFolder(t), input = path.join(dir, "in.glb");
+  fs.writeFileSync(input, buildGlb(grid(4, 1)));
+  for (const name of ["max-error", "max-posed-error", "max-texture-shift"]) for (const value of ["-1", "0"]) {
+    const result = run("verify", input, input, `--${name}=${value}`), label = `--${name}=${value}`;
+    assert.equal(result.status, 1, label);
+    assert.match(result.stderr, /ずれの上限は 0 より大きい数にしてください/, label);
+    assert.doesNotMatch(result.stderr, /\n\s+at /, label);
+    assert.doesNotMatch(result.stdout, /問題は見つかりませんでした/, label);
+  }
+});
+
 test("まちがった使い方やこわれたファイルでは、文だけを出して、失敗で終わる", t => {
   const dir = workFolder(t), broken = path.join(dir, "broken.glb"), input = path.join(dir, "in.glb");
   fs.writeFileSync(broken, "GLB ではない中身。GLB ではない中身。");

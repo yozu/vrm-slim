@@ -175,12 +175,20 @@ function toPattern(text) {
 // プリミティブごとの「残す割合」を返す関数を作る。skip に合うプリミティブは 1（触らない）。
 function ratioChooser(options) {
   const skips = [options.skip ?? []].flat().map(toPattern), parts = options.parts.map(([text, ratio]) => [toPattern(text), ratio]);
-  return item => {
-    const names = [item.label, item.material];
+  return ({ names }) => {
     if (skips.some(skip => names.some(name => skip.test(name)))) return 1;
     for (const [match, ratio] of parts) if (names.some(name => match.test(name))) return ratio;
     return options.ratio;
   };
+}
+
+// 当てはまる名前が 1 つも無い指定を返す（名前の打ち間違いに気づけるように）。実際に当てるときと同じ名前で調べる。
+// primitives には、扱えずに対象から外れたプリミティブも入れる。
+function unmatchedPatterns(primitives, json, options) {
+  const primitiveNames = primitives.flatMap(item => item.names);
+  const checks = [...[options.skip ?? []].flat().map(text => ["skip", text, primitiveNames]), ...options.parts.map(([text]) => ["parts", text, primitiveNames])];
+  if (options.lockBones) checks.push(["lockBones", options.lockBones, (json.skins ?? []).flatMap(skin => skin.joints.map(node => json.nodes[node]?.name ?? ""))]);
+  return checks.filter(([, text, names]) => { const pattern = toPattern(text); return !names.some(name => pattern.test(name)); }).map(([option, text]) => ({ option, text }));
 }
 
 // ずれの上限が、どれも 0 より大きい数であることを確かめる。減らすときも、確かめるときも、始める前に使う。
@@ -188,7 +196,7 @@ export function checkLimits(options) {
   if (!(options.maxErrorMm > 0 && options.maxPosedErrorMm > 0 && options.maxTextureShiftMm > 0)) throw new Error("ずれの上限は 0 より大きい数にしてください");
 }
 
-// file: GLB / VRM のバイト列。返り値: { file: 減らした後のバイト列, report }。
+// file: GLB / VRM のバイト列。返り値: { file: 減らした後のバイト列, report, unmatched: 当てはまる名前が無かった指定 [{ option, text }] }。
 export async function reduce(file, userOptions = {}) {
   const options = { ...defaults, ...userOptions };
   checkLimits(options);
@@ -197,6 +205,7 @@ export async function reduce(file, userOptions = {}) {
   await MeshoptSimplifier.ready;
   const glb = parseGlb(file), nodes = vrmNodes(glb.json), before = triangleCount(glb.json);
   const { groups, skipped } = vertexGroups(glb), loaded = groups.map(group => loadGroup(glb, group, nodes)), borders = sharedBorders(loaded);
+  const unmatched = unmatchedPatterns([...groups.flatMap(group => group.primitives), ...skipped], glb.json, options);
   const rewrites = new Map(), parts = [], remaps = [];
   loaded.forEach((group, g) => {
     const attributes = attributeTable(group, options.attributeWeights), { locks, counts } = lockedVertices(group, borders[g], options, glb.json);
@@ -236,5 +245,5 @@ export async function reduce(file, userOptions = {}) {
     options, parts, skipped: skipped.map(({ label, reason }) => ({ name: label, reason })),
     groups: remaps.map(({ position, kept, vertexCountBefore, locked }) => ({ position, verticesBefore: vertexCountBefore, verticesAfter: kept.length, locked }))
   };
-  return { file: packed, report, remaps };
+  return { file: packed, report, remaps, unmatched };
 }

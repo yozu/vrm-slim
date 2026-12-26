@@ -114,6 +114,19 @@ test("まちがった使い方やこわれたファイルでは、文だけを�
   }
 });
 
+test("当てはまる名前が無い --skip・--part・--lock-bones は、標準エラーで知らせ、削減は成功で終わる", t => {
+  const dir = workFolder(t), input = path.join(dir, "in.glb"), output = path.join(dir, "out.glb");
+  fs.writeFileSync(input, buildGlb(grid(20, 1)));
+  const missing = run("reduce", input, "-o", output, "--ratio", "0.25", "--skip", "sonzaishinai", "--part", "sonzaishinai=0.2", "--lock-bones", "sonzaishinai");
+  assert.equal(missing.status, 0, missing.stderr);
+  for (const option of ["--skip", "--part", "--lock-bones"]) assert.match(missing.stderr, new RegExp(`注意: ${option} の「sonzaishinai」`), option);
+  assert.doesNotMatch(missing.stdout, /sonzaishinai/);
+  // 当てはまる名前がある指定では、知らせない。
+  const matched = run("reduce", input, "-o", output, "--force", "--ratio", "0.25", "--skip", "^body$", "--part", "skin=0.5");
+  assert.equal(matched.status, 0, matched.stderr);
+  assert.doesNotMatch(matched.stderr, /注意/);
+});
+
 test("進み具合は標準エラーに出し、結果の表とまぜない", t => {
   const dir = workFolder(t), input = path.join(dir, "in.glb");
   fs.writeFileSync(input, buildGlb(grid(20, 1)));

@@ -32,6 +32,8 @@ const fail = message => { throw new UserError(message); };
 const REPORT_SUFFIX = ".report.json";
 const LIMIT_OPTIONS = { "max-error": "maxErrorMm", "max-posed-error": "maxPosedErrorMm", "max-texture-shift": "maxTextureShiftMm" };
 const BYTES_PER_MEGABYTE = 1e6;
+// 名前に当てる正規表現の設定と、それを書くオプションの名前。
+const PATTERN_OPTIONS = { skip: "--skip", parts: "--part", lockBones: "--lock-bones" };
 
 const millimeters = value => value === undefined ? "-" : value.toFixed(2);
 const row = cells => cells.map((cell, i) => i < 2 ? String(cell).padEnd(i ? 26 : 24) : String(cell).padStart(9)).join(" ");
@@ -101,7 +103,9 @@ async function runReduce(input, values) {
   };
   // 進み具合は、結果の表とまざらないように、標準エラーへ出す。
   const onProgress = ({ part, triangles }) => console.error(`削減中: ${part}（ポリゴン ${triangles}）`);
-  const { file, report } = await reduce(source, { ...options, onProgress });
+  const { file, report, unmatched } = await reduce(source, { ...options, onProgress });
+  // 当てはまる名前が無い指定は、打ち間違いに気づけるように知らせる。同じ指定を何体かに使うこともあるので、止めない。
+  for (const { option, text } of unmatched) console.error(`注意: ${PATTERN_OPTIONS[option]} の「${text}」に当てはまる名前がモデルにありません`);
   // 書き出す前に、別の道筋で確かめる。問題があれば書き出さない。
   console.error("検証中");
   const checked = verify(source, file, options);

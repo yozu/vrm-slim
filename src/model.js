@@ -111,8 +111,10 @@ export function vertexGroups(glb) {
   const { json } = glb, groups = new Map(), skipped = [];
   separateSharedAccessors(json);
   (json.meshes ?? []).forEach((mesh, meshIndex) => mesh.primitives.forEach((primitive, primitiveIndex) => {
-    const label = `${mesh.name ?? "mesh" + meshIndex}[${primitiveIndex}]`, position = primitive.attributes?.POSITION;
-    const skip = reason => skipped.push({ label, meshIndex, primitiveIndex, reason });
+    const meshName = mesh.name ?? "mesh" + meshIndex, label = `${meshName}[${primitiveIndex}]`, position = primitive.attributes?.POSITION, material = json.materials?.[primitive.material]?.name ?? "";
+    // 名前の指定（skip・parts）を当てる名前。メッシュ名、番号の付いた表示名、マテリアル名。名前の無いメッシュの仮の名前は、表示名にだけ使う。
+    const names = [mesh.name ?? label, label, material];
+    const skip = reason => skipped.push({ label, names, meshIndex, primitiveIndex, reason });
     if ((primitive.mode ?? TRIANGLES) !== TRIANGLES) return skip("三角形の面ではない");
     if (primitive.indices === undefined) return skip("頂点の並びの表（index）が無い");
     if (position === undefined) return skip("位置が無い");
@@ -121,7 +123,7 @@ export function vertexGroups(glb) {
     let group = groups.get(position);
     if (!group) groups.set(position, group = { position, layout, meshIndex, attributes: primitive.attributes, targets: primitive.targets ?? [], primitives: [] });
     if (group.layout !== layout) throw new Error(`${label}: 位置は同じなのに、ほかの属性や表情の形がちがう primitive があります`);
-    group.primitives.push({ label, meshIndex, primitiveIndex, primitive, material: json.materials?.[primitive.material]?.name ?? "" });
+    group.primitives.push({ label, names, meshIndex, primitiveIndex, primitive, material });
   }));
   // 飛ばす primitive と頂点のデータを共有する組は、頂点を詰められないので丸ごと触らない。
   const frozen = new Set(skipped.flatMap(item => accessorsOf(json.meshes[item.meshIndex].primitives[item.primitiveIndex])));

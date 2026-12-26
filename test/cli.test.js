@@ -88,6 +88,34 @@ test("verify は、減らしたときの上限を報告から読む。上限を�
   assert.match(strict.stderr, /元の姿勢でのずれ/);
 });
 
+test("verify は、報告のファイルがあるのに読み取れないとき、許容値を書いていても、確かめずに失敗で終わる", t => {
+  const dir = workFolder(t), input = path.join(dir, "in.glb"), output = path.join(dir, "out.glb"), report = output + ".report.json";
+  fs.writeFileSync(input, buildGlb(grid(40, 1, BUMPS)));
+  assert.equal(run("reduce", input, "-o", output, "--ratio", "0.05", "--max-error", "5", "--max-texture-shift", "10").status, 0);
+  const whole = fs.readFileSync(report, "utf8");
+  const brokenReports = { "途中で切れている": whole.slice(0, whole.length / 2), "一番外側が配列": "[]", "options が無い": "{}", "options が null": '{"options":null}', "options が配列": '{"options":[]}' };
+  const check = label => {
+    for (const extra of [[], ["--max-error", "5", "--max-texture-shift", "10"]]) {
+      const result = run("verify", input, output, ...extra), name = `${label} ${extra.join(" ")}`;
+      assert.equal(result.status, 1, name);
+      assert.ok(result.stderr.includes(path.basename(report)), name);
+      assert.match(result.stderr, /どければ、許容値のオプションか既定値で検証できます/, name);
+      assert.doesNotMatch(result.stderr, /\n\s+at /, name);
+      assert.doesNotMatch(result.stderr, /問題があります/, name);
+      assert.doesNotMatch(result.stdout, /問題は見つかりませんでした/, name);
+    }
+  };
+  for (const [label, text] of Object.entries(brokenReports)) { fs.writeFileSync(report, text); check(label); }
+  // ファイルとして読めないとき（同じ名前のフォルダ）。
+  fs.rmSync(report);
+  fs.mkdirSync(report);
+  check("フォルダ");
+  // 報告をどければ、許容値のオプションで確かめられる。
+  fs.rmSync(report, { recursive: true });
+  const moved = run("verify", input, output, "--max-error", "5", "--max-texture-shift", "10");
+  assert.equal(moved.status, 0, moved.stderr);
+});
+
 test("verify は、ずれの上限が 0 以下なら、確かめずに失敗で終わる", t => {
   const dir = workFolder(t), input = path.join(dir, "in.glb");
   fs.writeFileSync(input, buildGlb(grid(4, 1)));

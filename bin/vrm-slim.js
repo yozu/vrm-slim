@@ -76,11 +76,18 @@ function readLimits(values, start = {}) {
   return limits;
 }
 
+const isPlainObject = value => typeof value === "object" && value !== null && !Array.isArray(value);
+
 // 減らしたときの報告から、確かめに使う設定（ずれの上限と、姿勢の数・角度）を取り出す。数でないものは使わない。
+// 報告があるのに読み取れないときは、許容値のオプションがあっても止める（報告には姿勢の設定も入っていて、黙って既定値で確かめると原因が分からなくなるため）。
 function limitsFromReport(file) {
   if (!fs.existsSync(file)) return {};
-  let options;
-  try { options = JSON.parse(fs.readFileSync(file, "utf8")).options ?? {}; } catch { return {}; }
+  const unreadable = reason => fail(`報告のファイル ${file} を読めません（${reason}）。このファイルをほかの場所へどければ、許容値のオプションか既定値で検証できます`);
+  let text, report;
+  try { text = fs.readFileSync(file, "utf8"); } catch (error) { unreadable(error.code ?? error.message); }
+  try { report = JSON.parse(text); } catch { unreadable("JSON として正しくありません"); }
+  if (!isPlainObject(report) || !isPlainObject(report.options)) unreadable("options の項目が無いか、形がちがいます");
+  const { options } = report;
   const limits = {}, positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
   for (const key of ["maxErrorMm", "maxPosedErrorMm", "maxTextureShiftMm", "poses", "bendDegrees"]) if (positive(options[key])) limits[key] = options[key];
   if (Array.isArray(options.poseDegrees) && options.poseDegrees.length === 2 && options.poseDegrees.every(positive)) limits.poseDegrees = options.poseDegrees;

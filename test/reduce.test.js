@@ -143,6 +143,39 @@ test("正規表現の書き方がまちがっているときは、分かる文�
   await assert.rejects(reduce(buildGlb(grid(4, 1)), { skip: ["("] }), /正規表現/);
 });
 
+test("当てはまる名前が無い skip・parts・lockBones だけを返し、削減の結果は変えない", async () => {
+  const source = buildGlb(tube(8, 8, 0.1, 1)), plain = await reduce(source, { ratio: 0.5 });
+  const missing = await reduce(source, { ratio: 0.5, skip: ["nai1"], parts: [["nai2", 0.2]], lockBones: "nai3" });
+  assert.deepEqual(missing.unmatched, [{ option: "skip", text: "nai1" }, { option: "parts", text: "nai2" }, { option: "lockBones", text: "nai3" }]);
+  assert.ok(missing.file.equals(plain.file));
+  // skip が優先されて使われない parts も、名前があれば当てはまったと扱う。
+  const mixed = await reduce(source, { ratio: 0.5, skip: ["body", "nai"], parts: [["skin", 0.3]], lockBones: "^upper$" });
+  assert.deepEqual(mixed.unmatched, [{ option: "skip", text: "nai" }]);
+  assert.deepEqual(plain.unmatched, []);
+});
+
+test("メッシュ名そのものに完全一致する skip と parts が効く", async () => {
+  const { report, unmatched } = await reduce(withTwin(buildGlb(grid(20, 1)), 2), { ratio: 0.25, skip: ["^body$"], parts: [["^twin$", 0.5]] });
+  assert.deepEqual(report.parts.map(part => part.targetRatio), [1, 0.5]);
+  assert.deepEqual(unmatched, []);
+});
+
+test("名前の無いメッシュは、表示用の仮の名前には完全一致しない", async () => {
+  const { json, bin } = parseGlb(buildGlb(grid(20, 1)));
+  delete json.meshes[0].name;
+  const { report, unmatched } = await reduce(packGlb(json, bin), { ratio: 1, parts: [["^mesh0$", 0.25]] });
+  assert.equal(report.parts[0].targetRatio, 1);
+  assert.deepEqual(unmatched, [{ option: "parts", text: "^mesh0$" }]);
+});
+
+test("扱えずに対象から外れたプリミティブの名前も、当てはまる名前と数える", async () => {
+  // 線のプリミティブ（扱えない）だけが、メッシュ名 twin とマテリアル名 lines を使う。
+  const LINES = 1, source = withTwin(buildGlb(grid(20, 1), { materials: [{ name: "skin" }, { name: "lines" }] }), 2, { mode: LINES, material: 1 });
+  const { unmatched, report } = await reduce(source, { ratio: 0.25, skip: ["^twin$"], parts: [["^lines$", 0.3]] });
+  assert.deepEqual(report.skipped.map(item => item.name), ["twin[0]"]);
+  assert.deepEqual(unmatched, []);
+});
+
 test("skip に合う部品は触らない（いくつでも書ける）", async () => {
   const source = withTwin(buildGlb(grid(20, 1)), 2), { report } = await reduce(source, { ratio: 0.25, skip: ["nothing", "^twin"] });
   assert.deepEqual(report.parts.map(part => part.trianglesAfter < part.trianglesBefore), [true, false]);
